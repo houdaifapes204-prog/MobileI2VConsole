@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using MobileI2VConsole.Models;
 using MobileI2VConsole.Services;
 using System.Text.Json;
+using System.Diagnostics;
 
 namespace MobileI2VConsole.ViewModels;
 
@@ -13,6 +14,7 @@ public partial class GenerationViewModel : ObservableObject
     private readonly IVideoEncoder _videoEncoder;
     private readonly IFileService _fileService;
     private CancellationTokenSource? _cts;
+    public static readonly TimeSpan MaximumGenerationTime = TimeSpan.FromMinutes(5);
 
     [ObservableProperty]
     private string? request;
@@ -61,7 +63,12 @@ public partial class GenerationViewModel : ObservableObject
     {
         if (string.IsNullOrEmpty(Request)) return;
 
+        _cts?.Dispose();
         _cts = new CancellationTokenSource();
+        using var timeoutCts = new CancellationTokenSource(MaximumGenerationTime);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, timeoutCts.Token);
+        var generationToken = linkedCts.Token;
+        var stopwatch = Stopwatch.StartNew();
         IsRunning = true;
         IsCompleted = false;
         ErrorMessage = null;
@@ -80,14 +87,14 @@ public partial class GenerationViewModel : ObservableObject
                 StepName = p.StepName;
                 Progress = p.OverallProgress;
                 if (p.TotalFrames > 0)
-                    ProgressText = $"Frame {p.CurrentFrame}/{p.TotalFrames}";
+                    ProgressText = $"Frame {p.CurrentFrame}/{p.TotalFrames} · {stopwatch.Elapsed:mm\\:ss}";
                 else
-                    ProgressText = $"{p.OverallProgress:P0}";
+                    ProgressText = $"{p.OverallProgress:P0} · {stopwatch.Elapsed:mm\\:ss}";
             });
 
             // Run inference pipeline (background thread to keep UI responsive)
             var rawFrames = await Task.Run(
-                () => _orchestrator.GenerateVideoAsync(genRequest, progress, _cts.Token), _cts.Token);
+                () => _orchestrator.GenerateVideoAsync(genRequest, progress, generationToken), generationToken);
 
             // Encode video
             StepName = "Encoding video";
@@ -97,19 +104,24 @@ public partial class GenerationViewModel : ObservableObject
             var encodeProgress = new Progress<double>(p =>
             {
                 Progress = 0.9 + p * 0.1;
-                ProgressText = $"Encoding {p:P0}";
+                ProgressText = $"Encoding {p:P0} · {stopwatch.Elapsed:mm\\:ss}";
             });
 
             var videoPath = await _videoEncoder.EncodeFramesAsync(
                 rawFrames, outputPath, genRequest.Width, genRequest.Height,
-                genRequest.Fps, encodeProgress, _cts.Token);
+                genRequest.Fps, encodeProgress, generationToken);
 
             ResultPath = videoPath;
             IsCompleted = true;
         }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !(_cts?.IsCancellationRequested ?? false))
+        {
+            ErrorMessage = "انتهت مهلة التوليد (5 دقائق). خفّض إعدادات الجودة أو جرّب لاحقاً.";
+            StepName = "انتهت المهلة";
+        }
         catch (OperationCanceledException)
         {
-            ErrorMessage = "Generation was cancelled";
+            ErrorMessage = "تم إلغاء التوليد.";
         }
         catch (Exception ex)
         {
