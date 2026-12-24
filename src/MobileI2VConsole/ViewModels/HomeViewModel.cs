@@ -31,13 +31,15 @@ public partial class HomeViewModel : ObservableObject
     public bool IsDownloadNeeded => !IsModelDownloaded;
     public bool IsImageSelected => !string.IsNullOrWhiteSpace(SelectedImagePath) && File.Exists(SelectedImagePath);
     public bool IsImageMissing => !IsImageSelected;
-    public bool CanDownload => !IsDownloading && !IsModelDownloaded;
+    public bool CanDownload => !IsDownloading;
+    public string DownloadButtonText => IsModelDownloaded ? "فحص وإصلاح ملفات النموذج" : "تحميل ملفات الذكاء الاصطناعي";
     public bool CanGenerate => IsModelDownloaded && IsImageSelected && !IsDownloading;
 
     partial void OnIsModelDownloadedChanged(bool value)
     {
         OnPropertyChanged(nameof(IsDownloadNeeded));
         OnPropertyChanged(nameof(CanDownload));
+        OnPropertyChanged(nameof(DownloadButtonText));
         OnPropertyChanged(nameof(CanGenerate));
     }
 
