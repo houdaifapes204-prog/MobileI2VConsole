@@ -117,3 +117,28 @@ Deliver the best coherent, prompt-guided 5-second image-to-video result that can
 
 ### Current immediate task
 Produce a factual ONNX/model audit report and a small compatibility proof of concept. Do not change the production inference pipeline or replace existing model files until the report proves the selected path is viable. If the phone cannot meet the objective with available checkpoints, state the limitation plainly and keep the current working app intact rather than shipping fake duration or misleading prompt controls.
+
+## Source-code audit findings (2026-12-24)
+
+This section records facts verified by reading the current Android C# port and the upstream MobileI2V source/configuration. It is not a claim that a 5-second Android build has been completed.
+
+### Current Android port — verified
+- `InferenceOrchestrator.Capabilities` sets `SupportsTextPrompt = false`, `FrameCount = 17`, `FramesPerSecond = 17`, and 1280×720.
+- `GenerateVideoAsync` rejects requests unless they are exactly 1280×720, 17 frames, 17 FPS, and 2 denoising steps. Its own exception describes the output as about one second.
+- The Android downloader registers exactly three ONNX files: `vae_encoder.onnx`, `mobilei2v_unet.onnx`, and `turbo_vaed.onnx`. There is no Qwen text encoder or tokenizer in the registered model set.
+- The transformer call supplies only `latent`, `timestep`, `cond_mask`, and `flow_score`; it does not supply caption embeddings or an embedding mask. The source comment explicitly says text prompting is unsupported by this exported hybrid checkpoint.
+- The C# port hard-codes three latent temporal slots and decodes 17 frames. This is a fixed-shape export path, not a general-duration implementation.
+
+### Upstream MobileI2V — verified
+- `configs/mobilei2v_config/MobileI2V_300M_img512.yaml` sets `data.num_frames: 17`, `frame_interval: 1`, `text_encoder_name: ./model/Qwen2-0.5B`, `model_max_length: 300`, and `caption_channels: 896`.
+- Upstream inference tokenizes the prompt, runs the Qwen text encoder, builds caption embeddings and an embedding mask, and passes those as transformer conditioning through `FlowEuler`.
+- Upstream inference derives temporal latent depth as `num_frames // 8 + 1`; for 17 frames this is 3 temporal latent slots. The model is not simply a 17-frame image interpolator.
+- The upstream README says training clips can use a fixed frame count such as 17 or 25. That is evidence of variable training configurations, but it does not prove that the released checkpoint supports 85 frames or a five-second clip natively.
+- The official README's mobile speed and visual demos are not evidence of performance on the Condor NOVA 60i.
+
+### Engineering conclusion
+1. The first safe improvement is to build an ONNX audit/diagnostic against the three existing model files and record their true graph metadata. The files are downloaded by the app, not available as text source in this repository; do not invent tensor metadata.
+2. Prompt support requires an export of the correct upstream transformer that accepts the 896-channel Qwen caption conditioning and attention mask, plus a compatible Qwen2 text encoder/tokenizer export. Merely adding a prompt field to the UI is not prompt conditioning.
+3. Five seconds at 17 FPS would require 85 output frames. The current fixed 17-frame export cannot produce that by changing request fields. A checkpoint trained/exported for the intended longer temporal length, or a validated temporal-continuation model, is required.
+4. Keep the stable Android branch and its three downloaded model files untouched while a separate candidate profile is developed and benchmarked.
+5. No production inference code or model manifest should be changed until the candidate's ONNX graph inputs, outputs, shapes, dtypes, memory footprint, and Android operator compatibility are verified.
