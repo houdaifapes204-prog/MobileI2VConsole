@@ -42,7 +42,7 @@ class VideoAutoencoder(nn.Module):
             nn.ConvTranspose3d(base * 2, base, 4, stride=(2, 2, 2), padding=1),
             nn.GroupNorm(8, base),
             nn.SiLU(),
-            nn.ConvTranspose3d(base, 3, 4, stride=(1, 2, 2), padding=1),
+            nn.ConvTranspose3d(base, 3, (3, 4, 4), stride=(1, 2, 2), padding=(1, 1, 1)),
             nn.Tanh(),
         )
 
