@@ -201,3 +201,14 @@ The first audit run failed only because the script treated the absent optional Q
 ### Lightweight effects implementation
 
 Added `FrameEffectsProcessor.cs` and registered it in the app. When the user prompt explicitly requests supported finishing effects, the generated RGBA frames are processed in place (no duplicate frame buffers): warm/cool grade, vignette, and deterministic fine film grain. Processing checks cancellation between frames and validates RGBA frame dimensions. It runs after model decode and before MP4 encoding. It does not add synthetic frames, extend duration, or pretend to create new AI scene content. Unsupported effects such as semantic glow remain metadata-only until implemented properly.
+
+
+## Original from-scratch model research
+
+Added `research/legacy_video_core/` with original source code:
+- `tokenizer.py` and `train_tokenizer.py`: project-owned multilingual byte-BPE tokenizer and corpus trainer.
+- `model.py`: compact video autoencoder, trainable text encoder, five-reference image encoder with padding masks, factorized temporal denoiser, and the combined `LegacyVideoCore`.
+- `train.py`: two-stage training pipeline (video autoencoder reconstruction/KL, then prompt+reference-conditioned noise prediction).
+- `requirements.txt`, dataset schema and training stages in README, and multilingual tokenizer round-trip tests.
+
+Initial research target is 60 frames at 12 FPS, 256×144, with up to five ordered references. The network is randomly initialized and has **no trained weights yet**. It is not wired into the Android app. It requires a properly licensed captioned-video dataset and GPU training before it can generate meaningful clips. 720p and the 15-minute on-phone target remain unverified later-stage goals.
