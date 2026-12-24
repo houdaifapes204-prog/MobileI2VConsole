@@ -40,9 +40,9 @@
                         CornerRadius="12" HeightRequest="48" />
             </Grid>
 
-            <Label Text="وصف الحركة (غير مدعوم في النموذج الحالي)" FontAttributes="Bold" />
+            <Label Text="{Binding PromptCapabilityText}" FontAttributes="Bold" />
             <Entry Text="{Binding PromptText}"
-                   Placeholder="سيُفعّل عند دعم النموذج للنص" IsEnabled="False"
+                   Placeholder="سيُفعّل عند دعم النموذج للنص" IsEnabled="{Binding IsPromptSupported}"
                    BackgroundColor="#252A38" TextColor="White"
                    PlaceholderColor="Gray" />
 
