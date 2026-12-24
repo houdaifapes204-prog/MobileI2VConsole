@@ -47,8 +47,8 @@
                    PlaceholderColor="Gray" />
 
             <Label Text="قوالب الحركة" FontSize="13" FontAttributes="Bold" />
-            <Label Text="هذه القوالب للعرض فقط؛ النموذج الحالي لا يطبّق وصف الحركة على الفيديو بعد." FontSize="11" TextColor="Gray" />
-            <CollectionView IsVisible="True" ItemsSource="{Binding PromptTemplates}"
+            <Label Text="القوالب ستُفعّل عند توفر نموذج يدعم وصف الحركة؛ النموذج الحالي لا يستخدم النص." FontSize="11" TextColor="Gray" />
+            <CollectionView IsVisible="True" IsEnabled="{Binding IsPromptSupported}" ItemsSource="{Binding PromptTemplates}"
                             HeightRequest="54" ItemsLayout="HorizontalList">
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
@@ -75,16 +75,16 @@
                     <ProgressBar Progress="{Binding DownloadProgress}"
                                  ProgressColor="#4A90D9"
                                  IsVisible="{Binding IsDownloading}" />
-                    <Button Text="تحميل ملفات الذكاء الاصطناعي"
+                    <Button Text="{Binding DownloadButtonText}"
                             Command="{Binding DownloadModelsCommand}"
-                            IsVisible="{Binding IsDownloadNeeded}"
+                            IsVisible="True"
                             IsEnabled="{Binding CanDownload}"
                             BackgroundColor="#D94A68" TextColor="White"
                             CornerRadius="10" HeightRequest="44" />
                 </VerticalStackLayout>
             </Border>
 
-            <Label Text="حدّ النموذج الحالي: 17 إطاراً فقط (نحو ثانية واحدة). فيديو 5 ثوانٍ ودعم وصف الحركة ما زالا غير متاحين."
+            <Label Text="الجودة الحالية: 720p، مدة المقطع نحو ثانية واحدة (17 إطاراً). وصف الحركة ومقاطع أطول غير مدعومة في هذا النموذج."
                    FontSize="12" TextColor="Gray" />
 
             <Button Text="✨ توليد الفيديو"
