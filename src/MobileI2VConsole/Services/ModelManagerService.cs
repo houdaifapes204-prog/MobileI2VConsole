@@ -22,9 +22,9 @@ public class ModelManagerService : IModelManager, IDisposable
     // Model registry
     private static readonly ModelInfo[] Models = new[]
     {
-        new ModelInfo("vae_encoder.onnx", "https://huggingface.co/hustvl/MobileI2V/resolve/main/vae_encoder.onnx", 1),
-        new ModelInfo("mobilei2v_unet.onnx", "https://huggingface.co/hustvl/MobileI2V/resolve/main/mobilei2v_unet.onnx", 2),
-        new ModelInfo("turbo_vaed.onnx", "https://huggingface.co/hustvl/Turbo-VAED/resolve/main/turbo_vaed.onnx", 3),
+        new ModelInfo("vae_encoder.onnx", "https://github.com/houdaifapes204-prog/MobileI2VConsole/releases/download/mobilei2v-models-v1/vae_encoder.onnx", 1),
+        new ModelInfo("mobilei2v_unet.onnx", "https://github.com/houdaifapes204-prog/MobileI2VConsole/releases/download/mobilei2v-models-v1/mobilei2v_unet.onnx", 2),
+        new ModelInfo("turbo_vaed.onnx", "https://github.com/houdaifapes204-prog/MobileI2VConsole/releases/download/mobilei2v-models-v1/turbo_vaed.onnx", 3),
     };
 
     private record ModelInfo(string Name, string Url, int Order);
@@ -303,17 +303,25 @@ public class ModelManagerService : IModelManager, IDisposable
 
     private async Task DownloadManifestAsync(string modelsDir, CancellationToken ct)
     {
-        var manifestUrl = "https://huggingface.co/hustvl/MobileI2V/resolve/main/models_manifest.json";
-
+        var manifestUrl = "https://github.com/houdaifapes204-prog/MobileI2VConsole/releases/download/mobilei2v-models-v1/models_manifest.json";
         try
         {
             var json = await _httpClient.GetStringAsync(manifestUrl, ct);
-            var entries = JsonSerializer.Deserialize<Dictionary<string, ModelManifestEntry>>(json);
+            using var document = JsonDocument.Parse(json);
+            var models = document.RootElement.GetProperty("models");
+            var entries = new Dictionary<string, ModelManifestEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var model in models.EnumerateObject())
+            {
+                var fileName = model.Name + ".onnx";
+                var size = model.Value.GetProperty("size_bytes").GetInt64();
+                var sha256 = model.Value.GetProperty("sha256").GetString() ?? "";
+                entries[fileName] = new ModelManifestEntry(fileName, size, sha256);
+            }
             _manifest = entries;
         }
         catch
         {
-            // Manifest not available — proceed without SHA256 verification
+            // No manifest means downloads cannot be cryptographically verified.
             _manifest = null;
         }
     }
