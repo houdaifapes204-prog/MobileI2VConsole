@@ -102,15 +102,21 @@ class MultiReferenceEncoder(nn.Module):
         self.role = nn.Parameter(torch.randn(1, max_references, 1, dim) * 0.02)
         self.norm = nn.LayerNorm(dim)
 
-    def forward(self, references: Tensor) -> Tensor:
-        # references [B,R,3,H,W], padded references should be excluded by caller.
+    def forward(self, references: Tensor, reference_mask: Optional[Tensor] = None) -> tuple[Tensor, Tensor]:
+        # references [B,R,3,H,W]; mask True means a real reference, False means padding.
         batch, count, channels, height, width = references.shape
         if count < 1 or count > self.max_references or channels != 3:
             raise ValueError("Reference tensor must contain 1..5 RGB images.")
+        if reference_mask is None:
+            reference_mask = torch.ones(batch, count, device=references.device, dtype=torch.bool)
+        if reference_mask.shape != (batch, count):
+            raise ValueError("reference_mask must have shape [batch, reference_count].")
         flat = references.reshape(batch * count, channels, height, width)
         features = self.image(flat).flatten(2).transpose(1, 2)
         features = self.project(features).reshape(batch, count, 64, -1)
-        return self.norm(features + self.role[:, :count]).reshape(batch, count * 64, -1)
+        tokens = self.norm(features + self.role[:, :count]).reshape(batch, count * 64, -1)
+        token_padding = (~reference_mask.bool()).unsqueeze(-1).expand(batch, count, 64).reshape(batch, count * 64)
+        return tokens, token_padding
 
 
 class FactorizedVideoBlock(nn.Module):
@@ -131,7 +137,7 @@ class FactorizedVideoBlock(nn.Module):
             nn.Linear(dim, dim * 3), nn.GELU(), nn.Linear(dim * 3, dim)
         )
 
-    def forward(self, x: Tensor, context: Tensor, text_padding: Tensor) -> Tensor:
+    def forward(self, x: Tensor, context: Tensor, context_padding: Tensor) -> Tensor:
         # x [B,T,H,W,D]; temporal attention runs independently at each spatial location.
         batch, time, height, width, dim = x.shape
         temporal = x.permute(0, 2, 3, 1, 4).reshape(batch * height * width, time, dim)
@@ -146,12 +152,7 @@ class FactorizedVideoBlock(nn.Module):
 
         query = self.cross_q(x.reshape(batch, time * height * width, dim))
         keys = self.cross_kv(context)
-        # text_padding applies only to the leading text tokens; reference tokens are always valid.
-        ref_count = context.shape[1] - text_padding.shape[1]
-        key_padding = torch.cat(
-            [text_padding, torch.zeros(batch, ref_count, device=x.device, dtype=torch.bool)], dim=1
-        )
-        attended, _ = self.cross(query, keys, keys, key_padding_mask=key_padding, need_weights=False)
+        attended, _ = self.cross(query, keys, keys, key_padding_mask=context_padding, need_weights=False)
         x = x + attended.reshape(batch, time, height, width, dim)
         return x + self.mlp(self.mlp_norm(x))
 
@@ -176,13 +177,13 @@ class ProjectVideoDenoiser(nn.Module):
         return torch.cat([phase.sin(), phase.cos()], dim=1)
 
     def forward(self, noisy_latent: Tensor, timestep: Tensor, context: Tensor,
-                text_padding: Tensor) -> Tensor:
+                context_padding: Tensor) -> Tensor:
         x = self.input(noisy_latent)
         time = self.time_mlp(self.timestep_embedding(timestep, x.shape[1]))
         x = x + time[:, :, None, None, None]
         x = x.permute(0, 2, 3, 4, 1)
         for block in self.blocks:
-            x = block(x, context, text_padding)
+            x = block(x, context, context_padding)
         x = x.permute(0, 4, 1, 2, 3)
         return self.output(F.silu(self.output_norm(x)))
 
@@ -198,8 +199,10 @@ class LegacyVideoCore(nn.Module):
         self.denoiser = ProjectVideoDenoiser(dim=dim, layers=layers)
 
     def predict_noise(self, noisy_latent: Tensor, timestep: Tensor,
-                      prompt_tokens: Tensor, references: Tensor) -> Tensor:
+                      prompt_tokens: Tensor, references: Tensor,
+                      reference_mask: Optional[Tensor] = None) -> Tensor:
         text, text_padding = self.text_encoder(prompt_tokens)
-        reference_tokens = self.reference_encoder(references)
+        reference_tokens, reference_padding = self.reference_encoder(references, reference_mask)
         context = torch.cat([text, reference_tokens], dim=1)
-        return self.denoiser(noisy_latent, timestep, context, text_padding)
+        context_padding = torch.cat([text_padding, reference_padding], dim=1)
+        return self.denoiser(noisy_latent, timestep, context, context_padding)
