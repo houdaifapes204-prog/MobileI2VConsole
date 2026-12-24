@@ -67,6 +67,10 @@ def create_model(device: torch.device, torch_dtype: torch.dtype) -> torch.nn.Mod
     model = mobiledit_300m_P1_D16(
         input_height=23,
         input_width=40,
+        # The published hybrid_371.pth checkpoint uses a 2.5x GLU
+        # expansion (hidden_size 1152 -> 2880); matching this is required
+        # for exact checkpoint tensor shapes.
+        mlp_ratio=2.5,
         attn_type="linear",
         ffn_type="glumbconv",
         qk_norm=True,
