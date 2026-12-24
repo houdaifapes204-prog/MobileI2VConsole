@@ -102,8 +102,12 @@ public partial class GenerationViewModel : ObservableObject
 
             // Encode video
             StepName = "ترميز الفيديو";
-            var outputPath = Path.Combine(_fileService.GetOutputDirectory(),
-                $"video_{DateTime.Now:yyyyMMddHHmmss}.mp4");
+            // Keep every generated MP4 in the app's persistent project output folder.
+            // App-private files survive normal restarts and need no storage permission.
+            var outputDirectory = _fileService.GetOutputDirectory();
+            Directory.CreateDirectory(outputDirectory);
+            var outputPath = Path.Combine(outputDirectory,
+                $"video_{DateTime.Now:yyyyMMdd_HHmmss_fff}.mp4");
 
             var encodeProgress = new Progress<double>(p =>
             {
@@ -115,7 +119,16 @@ public partial class GenerationViewModel : ObservableObject
                 rawFrames, outputPath, genRequest.Width, genRequest.Height,
                 genRequest.Fps, encodeProgress, generationToken);
 
+            if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
+                throw new IOException("انتهى الترميز لكن ملف الفيديو لم يُحفظ.");
+            var savedInfo = new FileInfo(videoPath);
+            if (savedInfo.Length < 1024)
+                throw new IOException("ملف الفيديو الناتج فارغ أو غير مكتمل.");
+
             ResultPath = videoPath;
+            Progress = 1.0;
+            ProgressText = $"تم حفظ الفيديو · {savedInfo.Length / (1024d * 1024d):0.0} MB";
+            StepName = "اكتمل التوليد والحفظ";
             IsCompleted = true;
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !(_cts?.IsCancellationRequested ?? false))
