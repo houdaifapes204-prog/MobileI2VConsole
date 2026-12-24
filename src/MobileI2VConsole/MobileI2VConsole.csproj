@@ -15,6 +15,8 @@
     <ApplicationVersion>1</ApplicationVersion>
 
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <!-- The target Condor NOVA 60i uses ARM64; omit unused x86 emulator binaries. -->
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net10.0-android|AnyCPU'">
@@ -44,8 +46,20 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.27.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="CommunityToolkit.Maui" Version="14.2.0" />
-    <PackageReference Include="CommunityToolkit.Maui.MediaElement" Version="10.0.0" />
     <PackageReference Include="SkiaSharp" Version="4.148.0" />
   </ItemGroup>
+
+  <!-- Prevent the Linux ARM64 ONNX Runtime binary from being copied into Android APKs.
+       Android's correct libonnxruntime.so is supplied by the package's Android AAR. -->
+  <Target Name="_RemoveLinuxOnnxNativeAssets"
+          Condition="$([System.String]::Copy('$(TargetFramework)').Contains('-android'))"
+          AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+                            Condition="$([System.String]::Copy('%(NativeCopyLocalItems.PathInPackage)').Contains('linux-'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(ResolvedFileToPublish.PathInPackage)').Contains('linux-'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>

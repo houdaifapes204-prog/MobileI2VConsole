@@ -14,13 +14,7 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder
             .UseMauiApp<App>()
-            .UseMauiCommunityToolkit()
-            .UseMauiCommunityToolkitMediaElement(false)
-            .ConfigureFonts(fonts =>
-            {
-                fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
-                fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
-            });
+            .UseMauiCommunityToolkit();
 
         // Services
         builder.Services.AddSingleton<IFileService, FileService>();
@@ -40,6 +34,7 @@ public static class MauiProgram
         builder.Services.AddTransient<ResultViewModel>();
 
         // Pages
+        builder.Services.AddSingleton<AppShell>();
         builder.Services.AddTransient<Views.HomePage>();
         builder.Services.AddTransient<Views.GenerationPage>();
         builder.Services.AddTransient<Views.ResultPage>();

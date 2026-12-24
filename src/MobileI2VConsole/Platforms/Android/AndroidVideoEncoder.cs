@@ -1,4 +1,5 @@
 using Android.Media;
+using System.Linq;
 using Android.OS;
 using Java.Nio;
 using MobileI2VConsole.Services;
@@ -11,8 +12,10 @@ namespace MobileI2VConsole.Platforms.Android;
 /// </summary>
 public class AndroidVideoEncoder : IVideoEncoder
 {
-    // TI-specific flexible YUV420 semi-planar color format constant (0x7F000100)
-    private const int ColorFormatYuv420 = 2130706688;
+    // Android COLOR_FormatYUV420SemiPlanar (NV12: Y plane followed by interleaved U,V).
+    // Do not pass arbitrary NV12 bytes to COLOR_FormatYUV420Flexible: its ByteBuffer
+    // layout is codec/device-specific.
+    private const int ColorFormatYuv420SemiPlanar = 21;
 
     public async Task<string> EncodeFramesAsync(
         byte[][] frames,
@@ -25,6 +28,13 @@ public class AndroidVideoEncoder : IVideoEncoder
     {
         if (frames == null || frames.Length == 0)
             throw new ArgumentException("At least one frame is required");
+        if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "YUV420 encoding requires positive even dimensions.");
+        if (fps <= 0)
+            throw new ArgumentOutOfRangeException(nameof(fps), "FPS must be positive.");
+        int expectedRgbaBytes = checked(width * height * 4);
+        if (frames.Any(frame => frame == null || frame.Length != expectedRgbaBytes))
+            throw new ArgumentException($"Every frame must contain exactly {expectedRgbaBytes} RGBA bytes.", nameof(frames));
 
         // Ensure output directory exists
         var outputDir = Path.GetDirectoryName(outputPath);
@@ -41,7 +51,7 @@ public class AndroidVideoEncoder : IVideoEncoder
 
         // Configure MediaFormat
         var format = MediaFormat.CreateVideoFormat(mimeType, width, height);
-        format.SetInteger(MediaFormat.KeyColorFormat, ColorFormatYuv420);
+        format.SetInteger(MediaFormat.KeyColorFormat, ColorFormatYuv420SemiPlanar);
         format.SetInteger(MediaFormat.KeyBitRate, bitRate);
         format.SetInteger(MediaFormat.KeyFrameRate, fps);
         format.SetInteger(MediaFormat.KeyIFrameInterval, iFrameInterval);
@@ -54,7 +64,8 @@ public class AndroidVideoEncoder : IVideoEncoder
         mediaCodec.Start();
 
         var outputFile = new Java.IO.File(outputPath);
-        var pfd = ParcelFileDescriptor.Open(outputFile, ParcelFileMode.ReadWrite);
+        using var pfd = ParcelFileDescriptor.Open(
+            outputFile, ParcelFileMode.Create | ParcelFileMode.Truncate | ParcelFileMode.ReadWrite);
         using var mediaMuxer = new MediaMuxer(pfd.FileDescriptor, 0); // 0 = OutputFormat.Mpeg4
 
         var trackIndex = -1;
@@ -83,6 +94,9 @@ public class AndroidVideoEncoder : IVideoEncoder
 
                     // Convert RGBA to NV12 (YUV420 semi-planar)
                     var yuvData = ConvertRgbaToNv12(frames[inputFrameIndex], width, height);
+                    if (inputBuffer.Capacity() < yuvData.Length)
+                        throw new InvalidOperationException(
+                            $"MediaCodec input buffer is too small ({inputBuffer.Capacity()} < {yuvData.Length}).");
                     inputBuffer.Put(yuvData);
 
                     var flags = inputFrameIndex == totalFrames - 1
@@ -119,6 +133,10 @@ public class AndroidVideoEncoder : IVideoEncoder
                     var encodedData = new byte[outputBufferInfo.Size];
                     outputBuffer.Get(encodedData, 0, outputBufferInfo.Size);
 
+                    // The copied buffer starts at offset zero; preserve the original
+                    // timestamp/flags but reset offset and size for the new buffer.
+                    outputBufferInfo.Offset = 0;
+                    outputBufferInfo.Size = encodedData.Length;
                     mediaMuxer.WriteSampleData(trackIndex, ByteBuffer.Wrap(encodedData),
                         outputBufferInfo);
 
@@ -156,10 +174,19 @@ public class AndroidVideoEncoder : IVideoEncoder
         }
         mediaMuxer.Release();
 
-        ct.ThrowIfCancellationRequested();
+        if (ct.IsCancellationRequested)
+        {
+            if (File.Exists(outputPath)) File.Delete(outputPath);
+            ct.ThrowIfCancellationRequested();
+        }
 
-        if (!File.Exists(outputPath))
-            throw new InvalidOperationException("Video encoding failed — output file not created");
+        if (!muxerStarted || frameCount == 0 || !File.Exists(outputPath) ||
+            new FileInfo(outputPath).Length == 0)
+        {
+            if (File.Exists(outputPath)) File.Delete(outputPath);
+            throw new InvalidOperationException(
+                "Video encoding produced no valid H.264 samples; no MP4 was saved.");
+        }
 
         return outputPath;
     }
@@ -200,8 +227,8 @@ public class AndroidVideoEncoder : IVideoEncoder
                     // V = 0.499*R - 0.418*G - 0.0813*B + 128
                     int v = ((r * 127 - g * 107 - b * 21) >> 8) + 128;
 
-                    nv12[uvIndex++] = (byte)Math.Clamp(v, 0, 255); // V first in NV12
-                    nv12[uvIndex++] = (byte)Math.Clamp(u, 0, 255); // U second
+                    nv12[uvIndex++] = (byte)Math.Clamp(u, 0, 255); // U first in NV12
+                    nv12[uvIndex++] = (byte)Math.Clamp(v, 0, 255); // V second
                 }
             }
         }

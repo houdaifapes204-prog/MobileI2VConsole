@@ -32,7 +32,6 @@ from common.model_utils import compute_ort_export, get_device, enable_cuda_optim
 
 # Import converters
 from convert_vae_encoder import convert_vae_encoder
-from convert_qwen2_encoder import convert_qwen2_encoder
 from convert_mobilei2v_unet import convert_mobilei2v_unet
 from convert_turbo_vaed import convert_turbo_vaed
 
@@ -142,18 +141,6 @@ def main() -> None:
     logger.info("<<< VAE Encoder done in %.1f s\n", time.time() - t0)
 
     # ------------------------------------------------------------------
-    # Phase 2: Qwen2 Text Encoder
-    # ------------------------------------------------------------------
-    logger.info(">>> Phase 2/4: Qwen2-0.5B Text Encoder")
-    t0 = time.time()
-    qwen2_path = convert_qwen2_encoder(
-        output_dir=output_dir,
-        device=device,
-        verbose=args.verbose,
-    )
-    logger.info("<<< Qwen2 Encoder done in %.1f s\n", time.time() - t0)
-
-    # ------------------------------------------------------------------
     # Phase 3: MobileI2V UNet
     # ------------------------------------------------------------------
     logger.info(">>> Phase 3/4: MobileI2V UNet")
@@ -180,7 +167,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # Post-processing: ORT export
     # ------------------------------------------------------------------
-    onnx_files = [vae_encoder_path, qwen2_path, unet_path, vaed_path]
+    onnx_files = [vae_encoder_path, unet_path, vaed_path]
     ort_files: List[Path] = []
 
     if args.optimize:

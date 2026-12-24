@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using MobileI2VConsole.Models;
 using MobileI2VConsole.Services;
 using System.Text.Json;
+using System.Diagnostics;
 
 namespace MobileI2VConsole.ViewModels;
 
@@ -13,12 +14,13 @@ public partial class GenerationViewModel : ObservableObject
     private readonly IVideoEncoder _videoEncoder;
     private readonly IFileService _fileService;
     private CancellationTokenSource? _cts;
+    public static readonly TimeSpan MaximumGenerationTime = TimeSpan.FromMinutes(15);
 
     [ObservableProperty]
     private string? request;
 
     [ObservableProperty]
-    private string stepName = "Preparing...";
+    private string stepName = "جارٍ التحضير...";
 
     [ObservableProperty]
     private double progress;
@@ -37,6 +39,10 @@ public partial class GenerationViewModel : ObservableObject
 
     [ObservableProperty]
     private string? errorMessage;
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
 
     public GenerationViewModel(
         IInferenceOrchestrator orchestrator,
@@ -61,7 +67,12 @@ public partial class GenerationViewModel : ObservableObject
     {
         if (string.IsNullOrEmpty(Request)) return;
 
+        _cts?.Dispose();
         _cts = new CancellationTokenSource();
+        using var timeoutCts = new CancellationTokenSource(MaximumGenerationTime);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, timeoutCts.Token);
+        var generationToken = linkedCts.Token;
+        var stopwatch = Stopwatch.StartNew();
         IsRunning = true;
         IsCompleted = false;
         ErrorMessage = null;
@@ -71,7 +82,7 @@ public partial class GenerationViewModel : ObservableObject
             var genRequest = JsonSerializer.Deserialize<GenerationRequest>(Request);
             if (genRequest == null)
             {
-                ErrorMessage = "Invalid generation request";
+                ErrorMessage = "طلب التوليد غير صالح.";
                 return;
             }
 
@@ -80,40 +91,58 @@ public partial class GenerationViewModel : ObservableObject
                 StepName = p.StepName;
                 Progress = p.OverallProgress;
                 if (p.TotalFrames > 0)
-                    ProgressText = $"Frame {p.CurrentFrame}/{p.TotalFrames}";
+                    ProgressText = $"الإطار {p.CurrentFrame}/{p.TotalFrames} · {stopwatch.Elapsed:mm\\:ss}";
                 else
-                    ProgressText = $"{p.OverallProgress:P0}";
+                    ProgressText = $"{p.OverallProgress:P0} · {stopwatch.Elapsed:mm\\:ss}";
             });
 
             // Run inference pipeline (background thread to keep UI responsive)
             var rawFrames = await Task.Run(
-                () => _orchestrator.GenerateVideoAsync(genRequest, progress, _cts.Token), _cts.Token);
+                () => _orchestrator.GenerateVideoAsync(genRequest, progress, generationToken), generationToken);
 
             // Encode video
-            StepName = "Encoding video";
-            var outputPath = Path.Combine(_fileService.GetOutputDirectory(),
-                $"video_{DateTime.Now:yyyyMMddHHmmss}.mp4");
+            StepName = "ترميز الفيديو";
+            // Keep every generated MP4 in the app's persistent project output folder.
+            // App-private files survive normal restarts and need no storage permission.
+            var outputDirectory = _fileService.GetOutputDirectory();
+            Directory.CreateDirectory(outputDirectory);
+            var outputPath = Path.Combine(outputDirectory,
+                $"video_{DateTime.Now:yyyyMMdd_HHmmss_fff}.mp4");
 
             var encodeProgress = new Progress<double>(p =>
             {
                 Progress = 0.9 + p * 0.1;
-                ProgressText = $"Encoding {p:P0}";
+                ProgressText = $"حفظ الفيديو {p:P0} · {stopwatch.Elapsed:mm\\:ss}";
             });
 
             var videoPath = await _videoEncoder.EncodeFramesAsync(
                 rawFrames, outputPath, genRequest.Width, genRequest.Height,
-                genRequest.Fps, encodeProgress, _cts.Token);
+                genRequest.Fps, encodeProgress, generationToken);
+
+            if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
+                throw new IOException("انتهى الترميز لكن ملف الفيديو لم يُحفظ.");
+            var savedInfo = new FileInfo(videoPath);
+            if (savedInfo.Length < 1024)
+                throw new IOException("ملف الفيديو الناتج فارغ أو غير مكتمل.");
 
             ResultPath = videoPath;
+            Progress = 1.0;
+            ProgressText = $"تم حفظ الفيديو · {savedInfo.Length / (1024d * 1024d):0.0} MB";
+            StepName = "اكتمل التوليد والحفظ";
             IsCompleted = true;
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !(_cts?.IsCancellationRequested ?? false))
+        {
+            ErrorMessage = "انتهت مهلة التوليد (15 دقيقة). جرّب مرة أخرى بعد إغلاق التطبيقات الأخرى.";
+            StepName = "انتهت المهلة";
         }
         catch (OperationCanceledException)
         {
-            ErrorMessage = "Generation was cancelled";
+            ErrorMessage = "تم إلغاء التوليد.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = $"Generation failed: {ex.Message}";
+            ErrorMessage = $"فشل التوليد: {ex.Message}";
         }
         finally
         {
@@ -125,7 +154,7 @@ public partial class GenerationViewModel : ObservableObject
     private void Cancel()
     {
         _cts?.Cancel();
-        StepName = "Cancelling...";
+        StepName = "جارٍ الإلغاء...";
     }
 
     [RelayCommand]

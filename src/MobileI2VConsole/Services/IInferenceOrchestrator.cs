@@ -7,6 +7,9 @@ namespace MobileI2VConsole.Services;
 /// </summary>
 public interface IInferenceOrchestrator
 {
+    /// <summary>Capabilities of the active, validated generation checkpoint.</summary>
+    GenerationCapabilities Capabilities { get; }
+
     /// <summary>
     /// Runs the full pipeline: load models → encode image → encode text →
     /// UNet denoising (2-step) → VAE decode → return raw frames.

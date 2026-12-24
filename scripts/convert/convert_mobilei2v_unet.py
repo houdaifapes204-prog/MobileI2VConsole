@@ -62,9 +62,22 @@ def download_checkpoint(cache_dir: str) -> str:
 # ---------------------------------------------------------------------------
 
 def create_model(device: torch.device, torch_dtype: torch.dtype) -> torch.nn.Module:
-    """Create the Mobiledit-300M model with flash attention (ONNX-compatible)."""
-    logger.info("Creating Mobiledit-300M model (attn_type='flash') ...")
-    model = mobiledit_300m_P1_D16(attn_type='flash')
+    """Create Mobiledit with the published 720p image-512 configuration."""
+    logger.info("Creating Mobiledit-300M with the official linear-attention configuration ...")
+    model = mobiledit_300m_P1_D16(
+        input_height=23,
+        input_width=40,
+        # The published hybrid_371.pth checkpoint uses a 2.5x GLU
+        # expansion (hidden_size 1152 -> 2880); matching this is required
+        # for exact checkpoint tensor shapes.
+        mlp_ratio=2.5,
+        attn_type="linear",
+        ffn_type="glumbconv",
+        qk_norm=True,
+        y_norm=True,
+        y_norm_scale_factor=0.01,
+        use_pe=False,
+    )
     model = model.to(device=device, dtype=torch_dtype)
     logger.info(
         "Model created (%.2fM params)",
@@ -134,13 +147,17 @@ def load_checkpoint(
         "1" if skipped_pos_embed else "0",
     )
 
+    # A partially initialized denoiser can still export to ONNX and appear valid,
+    # but it will not represent the trained MobileI2V model. Fail closed.
     missing, unexpected = model.load_state_dict(filtered, strict=False)
-    if missing:
-        logger.warning("Missing keys (not in checkpoint): %s", missing)
-    if unexpected:
-        logger.warning("Unexpected keys (not in model): %s", unexpected)
+    if missing or unexpected:
+        raise RuntimeError(
+            "Checkpoint/model architecture mismatch; refusing to export an invalid "
+            f"denoiser. Missing keys ({len(missing)}): {missing[:12]}; "
+            f"unexpected keys ({len(unexpected)}): {unexpected[:12]}"
+        )
 
-    logger.info("Checkpoint loaded successfully.")
+    logger.info("Checkpoint loaded with an exact parameter-key match.")
 
 
 # ---------------------------------------------------------------------------
@@ -158,31 +175,29 @@ def export_to_onnx(
     wrapper = MobileditONNXWrapper(model).to(device=device, dtype=torch_dtype)
     wrapper.eval()
 
-    # Dummy inputs: batch=1 (mobile app uses fixed batch=1), 17 frames,
-    # 32x32 spatial, 128 latent channels.
-    # text_emb is accepted by the wrapper but unused by the transformer blocks
-    # (SanaBlock_cross forwards accept y as a parameter but ignore it).
-    # Batch=1 avoids OOM on 4 GB GPUs (the attention Q@K^T for batch=2 ×
-    # 17 frames × 1024 tokens × 8 heads requires ~18 GiB).
-    latent = torch.randn(1, 128, 17, 32, 32, device=device, dtype=torch_dtype)
-    text_emb = torch.randn(1, 300, 896, device=device, dtype=torch_dtype)
-    timestep = torch.randint(0, 1000, (1,), device=device, dtype=torch.long)
+    # The distilled 17-frame model operates on a [1,128,3,23,40] latent.
+    # Only the first latent frame is conditioned on the input image.
+    latent = torch.randn(1, 128, 3, 23, 40, device=device, dtype=torch_dtype)
+    timestep = torch.tensor([1000.0], device=device, dtype=torch.float32)
+    cond_mask = torch.zeros(1, 3 * 23 * 40, device=device, dtype=torch.float32)
+    cond_mask[:, :23 * 40] = 1.0
+    flow_score = torch.tensor([2.0], device=device, dtype=torch.float32)
 
     dummy_inputs = {
         'latent': latent,
-        'text_emb': text_emb,
         'timestep': timestep,
+        'cond_mask': cond_mask,
+        'flow_score': flow_score,
     }
-    input_names = ['latent', 'text_emb', 'timestep']
+    input_names = ['latent', 'timestep', 'cond_mask', 'flow_score']
     output_names = ['denoised_latent']
 
-    # text_emb is included in dynamic_axes for forward compatibility
-    # even though the JIT tracer correctly prunes it from the ONNX graph.
     dynamic_axes = {
-        'latent': {0: 'batch', 3: 'height', 4: 'width'},
-        'text_emb': {0: 'batch', 1: 'text_tokens'},
+        'latent': {0: 'batch'},
         'timestep': {0: 'batch'},
-        'denoised_latent': {0: 'batch', 3: 'height', 4: 'width'},
+        'cond_mask': {0: 'batch'},
+        'flow_score': {0: 'batch'},
+        'denoised_latent': {0: 'batch'},
     }
 
     output_dir = str(Path(output_path).parent)
@@ -205,7 +220,7 @@ def export_to_onnx(
         v = v.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
         if T is None:
             T = 3
-        pos_thw = self._compute_rope_positions(q, T)
+        pos_thw = self._compute_rope_positions(q, T, HW)
         q = self.rope(q, pos_thw)
         k = self.rope(k, pos_thw)
         # Memory-efficient path — no O(N²) materialization
@@ -233,36 +248,31 @@ def export_to_onnx(
 
     logger.info("ONNX exported to: %s", onnx_path)
 
-    # Verification with onnxruntime — use reduced spatial size to avoid OOM
-    # The ONNX model has dynamic_axes for height/width, so it accepts
-    # different spatial sizes than the export-time dummy inputs.
-    # Using 1×1×8×8 latent keeps the attention matrix at ~262 KB per layer
-    # instead of ~19 GB for the original 17×32×32 export shape.
-    latent_verify = torch.randn(1, 128, 1, 8, 8, device='cpu', dtype=torch.float32)
-    text_emb_verify = torch.randn(1, 300, 896, device='cpu', dtype=torch.float32)
-    timestep_verify = torch.tensor([500], dtype=torch.long, device='cpu')
+    # Verify the exact runtime signature and conditioning tensor shapes.
+    latent_verify = torch.randn(1, 128, 3, 23, 40, device='cpu', dtype=torch.float32)
+    timestep_verify = torch.tensor([760.0], dtype=torch.float32, device='cpu')
+    cond_mask_verify = torch.zeros(1, 3 * 23 * 40, dtype=torch.float32, device='cpu')
+    cond_mask_verify[:, :23 * 40] = 1.0
+    flow_score_verify = torch.tensor([2.0], dtype=torch.float32, device='cpu')
 
     model_input_names = [i.name for i in onnx.load(onnx_path).graph.input]
-    feeds = {}
-    if 'latent' in model_input_names:
-        feeds['latent'] = latent_verify.cpu().numpy()
-    if 'text_emb' in model_input_names:
-        feeds['text_emb'] = text_emb_verify.cpu().numpy()
-    if 'timestep' in model_input_names:
-        feeds['timestep'] = timestep_verify.cpu().numpy()
-    try:
-        verify_onnx(
-            onnx_path,
-            feeds=feeds,
-            expected_output_names=output_names,
+    feeds = {
+        'latent': latent_verify.numpy(),
+        'timestep': timestep_verify.numpy(),
+        'cond_mask': cond_mask_verify.numpy(),
+        'flow_score': flow_score_verify.numpy(),
+    }
+    if set(model_input_names) != set(feeds):
+        raise RuntimeError(
+            f"Exported ONNX inputs {model_input_names} do not match runtime contract {list(feeds)}"
         )
-    except Exception:
-        logger.warning(
-            "ONNX Runtime verification failed. "
-            "The ONNX structural check passed with onnx.checker, so the model is valid. "
-            "Verification error:\n%s",
-            traceback.format_exc(),
-        )
+    # Structural validity alone is insufficient: require ONNX Runtime to
+    # execute the graph with the exact runtime tensor contract before publishing.
+    verify_onnx(
+        onnx_path,
+        feeds=feeds,
+        expected_output_names=output_names,
+    )
 
     return str(onnx_path)
 

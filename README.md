@@ -475,3 +475,10 @@ This project is licensed under the MIT License. See `LICENSE` for details.
 - **[.NET MAUI](https://learn.microsoft.com/dotnet/maui)** — Cross-platform UI framework for building native mobile apps with .NET.
 - **[CommunityToolkit.Mvvm](https://learn.microsoft.com/dotnet/communitytoolkit/mvvm)** — MVVM source generators and observable patterns.
 - **[SkiaSharp](https://github.com/mono/SkiaSharp)** — Cross-platform 2D graphics library.
+
+
+## Long-form project target (planned)
+
+The product roadmap sets a **maximum edited project duration of 30 minutes (1,800 seconds)**. This is planned as a timeline assembled from independently generated short shots, not as one 30-minute AI inference. The current model pipeline only targets short clips. Long-form timeline editing, resumable shot generation, incremental assembly, and device-memory validation are not implemented yet.
+
+See [30-minute project specification](docs/30_MINUTE_PROJECT_SPEC.md) and [repair status and roadmap](docs/REPAIR_STATUS_AND_ROADMAP.md). Treat these as development targets, not current app capabilities. In particular, prompt conditioning and the Android end-to-end pipeline still require fixes and real-device validation.

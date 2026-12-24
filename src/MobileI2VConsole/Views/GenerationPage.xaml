@@ -4,7 +4,8 @@
              xmlns:vm="clr-namespace:MobileI2VConsole.ViewModels"
              x:Class="MobileI2VConsole.Views.GenerationPage"
              x:DataType="vm:GenerationViewModel"
-             Title="Generating..."
+             Title="توليد الفيديو"
+             FlowDirection="RightToLeft"
              Shell.NavBarIsVisible="False"
              BackgroundColor="{StaticResource PageBackgroundColor}">
 
@@ -40,10 +41,10 @@
                FontSize="14"
                HorizontalOptions="Center"
                TextColor="#E94560"
-               IsVisible="{Binding ErrorMessage, Converter={x:Null}}" />
+               IsVisible="{Binding HasError}" />
 
         <!-- Cancel button (during generation) -->
-        <Button Text="Cancel"
+        <Button Text="إلغاء التوليد"
                 Command="{Binding CancelCommand}"
                 BackgroundColor="#E94560"
                 TextColor="White"
@@ -53,7 +54,7 @@
                 IsVisible="{Binding IsRunning}" />
 
         <!-- View Result button (after completion) -->
-        <Button Text="▶ View Result"
+        <Button Text="▶ مشاهدة الفيديو"
                 Command="{Binding ViewResultCommand}"
                 BackgroundColor="#4A90D9"
                 TextColor="White"
