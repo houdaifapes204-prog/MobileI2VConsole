@@ -12,7 +12,7 @@
             <Label Text="حوّل صورتك إلى فيديو"
                    FontSize="25" FontAttributes="Bold"
                    HorizontalOptions="Center" Margin="0,8,0,0" />
-            <Label Text="اختر صورة، حدّد الحركة، ثم اضغط توليد"
+            <Label Text="اختر صورة ثم اضغط توليد"
                    FontSize="13" TextColor="Gray"
                    HorizontalOptions="Center" />
 
@@ -40,14 +40,14 @@
                         CornerRadius="12" HeightRequest="48" />
             </Grid>
 
-            <Label Text="وصف الحركة (اختياري)" FontAttributes="Bold" />
+            <Label Text="وصف الحركة (غير مدعوم في النموذج الحالي)" FontAttributes="Bold" />
             <Entry Text="{Binding PromptText}"
-                   Placeholder="مثال: حركة كاميرا سينمائية بطيئة"
+                   Placeholder="سيُفعّل عند دعم النموذج للنص" IsEnabled="False"
                    BackgroundColor="#252A38" TextColor="White"
                    PlaceholderColor="Gray" />
 
             <Label Text="حركات جاهزة" FontSize="12" TextColor="Gray" />
-            <CollectionView ItemsSource="{Binding PromptTemplates}"
+            <CollectionView IsVisible="False" ItemsSource="{Binding PromptTemplates}"
                             HeightRequest="54" ItemsLayout="HorizontalList">
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
