@@ -40,14 +40,17 @@
                         CornerRadius="12" HeightRequest="48" />
             </Grid>
 
-            <Label Text="{Binding PromptCapabilityText}" FontAttributes="Bold" />
+            <Label Text="وصف المشهد والحركة (تحليل محلي تجريبي)" FontAttributes="Bold" />
             <Entry Text="{Binding PromptText}"
-                   Placeholder="سيُفعّل عند دعم النموذج للنص" IsEnabled="{Binding IsPromptSupported}"
+                   Placeholder="مثال: الكاميرا تقترب ببطء، ضوء الغروب..."
+                   IsEnabled="True"
                    BackgroundColor="#252A38" TextColor="White"
                    PlaceholderColor="Gray" />
+            <Label Text="المحلّل يستخرج الحركة والكاميرا والإضاءة والمؤثرات ويحفظها مع النتيجة. محرك الفيديو الحالي لم يُربط بالنص بعد."
+                   FontSize="11" TextColor="Gray" />
 
             <Label Text="قوالب الحركة" FontSize="13" FontAttributes="Bold" />
-            <Label Text="القوالب ستُفعّل عند توفر نموذج يدعم وصف الحركة؛ النموذج الحالي لا يستخدم النص."
+            <Label Text="القوالب تساعد المحلّل على تحديد نوع الحركة؛ لا تغيّر الإطارات قبل ربط محرك التوليد."
                    FontSize="11" TextColor="Gray" />
 
             <Border Stroke="#46516B" StrokeThickness="1"
