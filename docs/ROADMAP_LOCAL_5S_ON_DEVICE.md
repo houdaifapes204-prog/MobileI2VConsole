@@ -142,3 +142,19 @@ This section records facts verified by reading the current Android C# port and t
 3. Five seconds at 17 FPS would require 85 output frames. The current fixed 17-frame export cannot produce that by changing request fields. A checkpoint trained/exported for the intended longer temporal length, or a validated temporal-continuation model, is required.
 4. Keep the stable Android branch and its three downloaded model files untouched while a separate candidate profile is developed and benchmarked.
 5. No production inference code or model manifest should be changed until the candidate's ONNX graph inputs, outputs, shapes, dtypes, memory footprint, and Android operator compatibility are verified.
+
+## Deeper repository audit — converter and release integrity
+
+Verified by inspecting the Android app, converter scripts, checked-in manifest, and release metadata:
+
+- `scripts/convert/convert_all.py` claims to convert four models but actually calls only the VAE encoder, MobileI2V denoiser, and Turbo-VAED decoder. It never calls the existing `convert_qwen2_encoder.py`.
+- `MobileditONNXWrapper` explicitly creates an all-zero caption tensor of shape `[batch, 1, 300, 896]` and passes it to the model. The wrapper documentation says text is intentionally not exposed because the current hybrid blocks do not consume caption embeddings. This confirms that adding Qwen2 to the Android downloader alone would not make prompts work.
+- The Qwen exporter source comments describe a 1024-wide output, while the official MobileI2V config sets `caption_channels: 896`. The actual exported graph metadata and tensor compatibility must be measured before connecting it.
+- The current denoiser export uses a fixed dummy latent shape `[1,128,3,23,40]`; the app also hard-codes three temporal latent slots. The decoder exporter allows a temporal axis in its export metadata but its post-export acceptance check only validates the native 3-latent-slot → 17-frame output. No 85-frame path is currently validated.
+- There are conflicting model hashes in source control: the Android fallback manifest and the checked-in conversion manifest list different SHA-256 values for all three shared model names. Do not replace or redownload the user's installed models based on either manifest until the published release assets are independently audited and a single trusted manifest is agreed.
+
+## Audit tooling added
+
+- Added `scripts/audit_onnx_models.py`: inspects ONNX Runtime input/output names, tensor types, shapes, provider list, file size, and SHA-256, one model session at a time. It also reports whether the denoiser graph exposes a caption-like input.
+- Added `.github/workflows/audit-onnx-models.yml`: downloads the currently published three-model Android release and stores the graph audit JSON as a GitHub Actions artifact.
+- This workflow has been committed on the isolated planning branch. It has not yet produced an audit artifact; graph metadata is therefore still unknown.
