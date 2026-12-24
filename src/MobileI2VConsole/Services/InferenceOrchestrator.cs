@@ -12,6 +12,17 @@ namespace MobileI2VConsole.Services;
 /// </summary>
 public class InferenceOrchestrator : IInferenceOrchestrator
 {
+    public GenerationCapabilities Capabilities { get; } = new()
+    {
+        SupportsImageInput = true,
+        SupportsTextPrompt = false,
+        Width = 1280,
+        Height = 720,
+        FrameCount = 17,
+        FramesPerSecond = 17,
+        ExecutionMode = "On-device"
+    };
+
     private readonly IModelManager _modelManager;
     private readonly IFileService _fileService;
 
