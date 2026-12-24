@@ -1,0 +1,41 @@
+name: Validate local 5s development branch
+
+on:
+  push:
+    branches:
+      - planning/local-5s-on-device
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "*.sln"
+      - ".github/workflows/android-planning-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: src/MobileI2VConsole/MobileI2VConsole.csproj
+      - name: Install Android workload
+        run: dotnet workload install maui-android --skip-manifest-update
+      - name: Restore
+        run: dotnet restore src/MobileI2VConsole/MobileI2VConsole.csproj
+      - name: Compile Android app
+        run: >
+          dotnet build src/MobileI2VConsole/MobileI2VConsole.csproj
+          --configuration Debug
+          --framework net10.0-android
+          --no-restore
+          -p:AndroidPackageFormat=apk
+          -p:EmbedAssembliesIntoApk=true
