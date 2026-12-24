@@ -370,7 +370,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             var tensor = value.AsTensor<Half>();
             return ConvertDecoderTensorToRgba(tensor);
         }
-        catch (InvalidCastException)
+        catch
         {
             var tensor = value.AsTensor<float>();
             return ConvertDecoderTensorToRgba(tensor);
@@ -410,7 +410,12 @@ public class InferenceOrchestrator : IInferenceOrchestrator
 
     private static byte ToByte<T>(T value) where T : struct
     {
-        float sample = Convert.ToSingle(value);
+        float sample = value switch
+        {
+            Half half => (float)half,
+            float single => single,
+            _ => Convert.ToSingle(value)
+        };
         return (byte)Math.Clamp((sample + 1f) * 127.5f, 0f, 255f);
     }
 
