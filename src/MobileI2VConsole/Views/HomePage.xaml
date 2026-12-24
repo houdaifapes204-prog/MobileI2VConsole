@@ -48,24 +48,9 @@
 
             <Label Text="قوالب الحركة" FontSize="13" FontAttributes="Bold" />
             <Label Text="القوالب ستُفعّل عند توفر نموذج يدعم وصف الحركة؛ النموذج الحالي لا يستخدم النص." FontSize="11" TextColor="Gray" />
-            <CollectionView IsVisible="True" IsEnabled="{Binding IsPromptSupported}" ItemsSource="{Binding PromptTemplates}"
-                            HeightRequest="54" ItemsLayout="HorizontalList">
-                <CollectionView.ItemTemplate>
-                    <DataTemplate>
-                        <Border Stroke="#4A90D9" StrokeThickness="1"
-                                StrokeShape="RoundRectangle 18"
-                                Padding="12,8" Margin="2"
-                                BackgroundColor="#1E3A5F">
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer
-                                    Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.ApplyTemplateCommand}"
-                                    CommandParameter="{Binding .}" />
-                            </Border.GestureRecognizers>
-                            <Label Text="{Binding Name}" FontSize="12" TextColor="White" />
-                        </Border>
-                    </DataTemplate>
-                </CollectionView.ItemTemplate>
-            </CollectionView>
+            <Label Text="قوالب الحركة غير مفعّلة في النموذج الحالي."
+                   FontSize="11" TextColor="Gray" />
+lectionView>
 
             <Border Stroke="#46516B" StrokeThickness="1"
                     StrokeShape="RoundRectangle 12" Padding="14"
