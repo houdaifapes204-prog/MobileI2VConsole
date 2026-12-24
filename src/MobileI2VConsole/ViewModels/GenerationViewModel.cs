@@ -40,6 +40,10 @@ public partial class GenerationViewModel : ObservableObject
     [ObservableProperty]
     private string? errorMessage;
 
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+
     public GenerationViewModel(
         IInferenceOrchestrator orchestrator,
         IVideoEncoder videoEncoder,
