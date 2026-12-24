@@ -47,10 +47,8 @@
                    PlaceholderColor="Gray" />
 
             <Label Text="قوالب الحركة" FontSize="13" FontAttributes="Bold" />
-            <Label Text="القوالب ستُفعّل عند توفر نموذج يدعم وصف الحركة؛ النموذج الحالي لا يستخدم النص." FontSize="11" TextColor="Gray" />
-            <Label Text="قوالب الحركة غير مفعّلة في النموذج الحالي."
+            <Label Text="القوالب ستُفعّل عند توفر نموذج يدعم وصف الحركة؛ النموذج الحالي لا يستخدم النص."
                    FontSize="11" TextColor="Gray" />
-lectionView>
 
             <Border Stroke="#46516B" StrokeThickness="1"
                     StrokeShape="RoundRectangle 12" Padding="14"
