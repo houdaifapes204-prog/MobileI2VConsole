@@ -164,4 +164,5 @@ public partial class HomeViewModel : ObservableObject
             ? "ملفات النموذج جاهزة"
             : "حمّل ملفات النموذج للبدء";
         return Task.CompletedTask;
+    }
 }
