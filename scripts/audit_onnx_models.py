@@ -40,15 +40,22 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=Path("onnx-audit.json"))
     parser.add_argument("--allow-missing", action="store_true")
     args = parser.parse_args()
-    names = ("vae_encoder.onnx", "mobilei2v_unet.onnx", "turbo_vaed.onnx", "qwen2_encoder.onnx")
+    required_names = ("vae_encoder.onnx", "mobilei2v_unet.onnx", "turbo_vaed.onnx")
+    optional_names = ("qwen2_encoder.onnx",)
+    names = required_names + optional_names
     report = {"format_version": 1,
               "warning": "Graph I/O metadata does not prove temporal generalization, visual quality, Android operator support, or device performance.",
-              "models": [], "missing": []}
+              "models": [], "missing": [], "missing_optional": [],
+              "required_models": list(required_names),
+              "optional_models": list(optional_names)}
     failures = []
     for name in names:
         path = args.models_dir / name
         if not path.is_file():
-            report["missing"].append(name)
+            if name in required_names:
+                report["missing"].append(name)
+            else:
+                report["missing_optional"].append(name)
             continue
         try:
             model = inspect(path)
@@ -71,8 +78,10 @@ def main() -> int:
         print("\nInspection failures:", file=sys.stderr)
         for failure in failures: print(f" - {failure}", file=sys.stderr)
         return 2
+    if report["missing_optional"]:
+        print("Optional model files not present: " + ", ".join(report["missing_optional"]))
     if report["missing"] and not args.allow_missing:
-        print("Missing model files: " + ", ".join(report["missing"]), file=sys.stderr)
+        print("Missing required model files: " + ", ".join(report["missing"]), file=sys.stderr)
         return 3
     return 0
 
