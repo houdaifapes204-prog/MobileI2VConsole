@@ -185,7 +185,7 @@ public partial class HomeViewModel : ObservableObject
             Height = 720,
             FrameCount = 17,
             Fps = 17,
-            DiffusionSteps = 2
+            DiffusionSteps = 30
         };
 
         await Shell.Current.GoToAsync("generation", new Dictionary<string, object>
