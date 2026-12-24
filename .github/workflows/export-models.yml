@@ -2,6 +2,12 @@ name: Export and publish MobileI2V ONNX models
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - fix/model-storage-and-cleanup
+    paths:
+      - 'scripts/convert/**'
+      - '.github/workflows/export-models.yml'
 
 permissions:
   contents: write
