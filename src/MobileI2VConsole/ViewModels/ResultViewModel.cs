@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Maui.Views;
 using MobileI2VConsole.Models;
 
 namespace MobileI2VConsole.ViewModels;
@@ -11,7 +12,7 @@ public partial class ResultViewModel : ObservableObject
     private string? videoPath;
 
     [ObservableProperty]
-    private ImageSource? videoSource;
+    private MediaSource? videoSource;
 
     public ResultViewModel()
     {
@@ -21,7 +22,7 @@ public partial class ResultViewModel : ObservableObject
     {
         if (!string.IsNullOrEmpty(value) && File.Exists(value))
         {
-            VideoSource = ImageSource.FromFile(value);
+            VideoSource = MediaSource.FromFile(value);
         }
     }
 
@@ -30,13 +31,13 @@ public partial class ResultViewModel : ObservableObject
     {
         if (string.IsNullOrEmpty(VideoPath) || !File.Exists(VideoPath))
         {
-            await Shell.Current.DisplayAlert("Error", "Video file not found.", "OK");
+            await Shell.Current.DisplayAlert("خطأ", "ملف الفيديو غير موجود.", "حسناً");
             return;
         }
 
         await Share.Default.RequestAsync(new ShareFileRequest
         {
-            Title = "Share Video",
+            Title = "مشاركة الفيديو",
             File = new ShareFile(VideoPath)
         });
     }
@@ -67,8 +68,8 @@ public partial class ResultViewModel : ObservableObject
                 Android.Media.MediaScannerConnection.ScanFile(
                     context, new[] { destPath }, null, null);
 
-                await Shell.Current.DisplayAlert("Saved", 
-                    "Video saved to Movies folder.", "OK");
+                await Shell.Current.DisplayAlert("تم الحفظ", 
+                    "تم حفظ الفيديو في مجلد Movies.", "حسناً");
             }
         }
         catch (Exception ex)
