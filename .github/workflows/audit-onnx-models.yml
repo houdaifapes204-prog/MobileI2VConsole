@@ -1,0 +1,51 @@
+name: Audit released ONNX model contracts
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - planning/local-5s-on-device
+    paths:
+      - "scripts/audit_onnx_models.py"
+      - ".github/workflows/audit-onnx-models.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install ONNX Runtime
+        run: python -m pip install --upgrade pip onnxruntime
+      - name: Download the currently published Android model bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p model-audit
+          base="https://github.com/\${GITHUB_REPOSITORY}/releases/download/mobilei2v-models-v1"
+          for file in vae_encoder.onnx mobilei2v_unet.onnx turbo_vaed.onnx; do
+            curl --fail --location --retry 8 --retry-all-errors \
+              --connect-timeout 30 --max-time 7200 \
+              "$base/$file" -o "model-audit/$file"
+            test -s "model-audit/$file"
+          done
+      - name: Inspect actual ONNX inputs and outputs
+        run: |
+          python scripts/audit_onnx_models.py \
+            --models-dir model-audit \
+            --output artifacts/onnx-audit.json
+      - name: Upload audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileI2V-ONNX-Graph-Audit
+          path: artifacts/onnx-audit.json
+          if-no-files-found: error
+          retention-days: 14
