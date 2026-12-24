@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import torch
+import onnxruntime as ort
 
 # Ensure the parent of common/ is on sys.path so packages are importable
 _THIS_DIR = Path(__file__).resolve().parent
@@ -54,7 +55,7 @@ VARIANTS = {
         "config_file": "Turbo-VAED-LTX.json",
         "checkpoint_file": "Turbo-VAED-LTX.pth",
         "latent_channels": 128,
-        "dummy_t": 5,
+        "dummy_t": 3,
         "dummy_h": 23,
         "dummy_w": 40,
     },
@@ -268,6 +269,21 @@ def convert_turbo_vaed(
         expected_output_names=output_names,
         providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
     )
+
+    # The app's native MobileI2V contract is exactly 3 latent frames ->
+    # 17 decoded RGB frames at 736x1280. Verify this real runtime shape,
+    # not only the export dummy's metadata.
+    runtime = ort.InferenceSession(
+        str(onnx_path),
+        providers=["CPUExecutionProvider"],
+    )
+    decoded = runtime.run(["frames"], feeds)[0]
+    expected_shape = (1, 3, 17, 736, 1280)
+    if tuple(decoded.shape) != expected_shape:
+        raise RuntimeError(
+            f"Turbo-VAED runtime output shape {tuple(decoded.shape)} "
+            f"does not match app contract {expected_shape}"
+        )
 
     return onnx_path
 
