@@ -41,7 +41,7 @@ public class HomeViewModelTests
     [Fact]
     public void SelectedImageChanged_UpdatesImagePreview()
     {
-        var vm = new HomeViewModel(_mediaPickerMock.Object, _fileServiceMock.Object, _modelManagerMock.Object);
+        var vm = new HomeViewModel(_mediaPickerMock.Object, _fileServiceMock.Object, _modelManagerMock.Object, _inferenceMock.Object);
         var testPath = Path.GetTempFileName();
         try
         {
@@ -66,7 +66,7 @@ public class HomeViewModelTests
         };
         _modelManagerMock.Setup(m => m.GetAllStatus()).Returns(statuses);
 
-        var vm = new HomeViewModel(_mediaPickerMock.Object, _fileServiceMock.Object, _modelManagerMock.Object);
+        var vm = new HomeViewModel(_mediaPickerMock.Object, _fileServiceMock.Object, _modelManagerMock.Object, _inferenceMock.Object);
         await vm.CheckModelStatusCommand.ExecuteAsync(null);
         Assert.True(vm.IsModelDownloaded);
     }
