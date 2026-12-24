@@ -63,19 +63,27 @@ public class ModelManagerService : IModelManager, IDisposable
 
             if (File.Exists(targetPath))
             {
-                var status = _status[model.Name] with { IsDownloaded = true, DownloadProgress = 1.0 };
-                _status[model.Name] = status;
-                progress?.Report(status);
-                continue;
+                if (await ValidateModelFileAsync(model.Name, targetPath, ct))
+                {
+                    var status = _status[model.Name] with { IsDownloaded = true, DownloadProgress = 1.0 };
+                    _status[model.Name] = status;
+                    progress?.Report(status);
+                    continue;
+                }
+                try { File.Delete(targetPath); } catch { }
             }
 
             // If not already downloaded, try extracting from app package (Resources/Raw)
             if (await TryCopyFromAppPackageAsync(model.Name, targetPath, ct).ConfigureAwait(false))
             {
-                var appStatus = _status[model.Name] with { IsDownloaded = true, DownloadProgress = 1.0 };
-                _status[model.Name] = appStatus;
-                progress?.Report(appStatus);
-                continue;
+                if (await ValidateModelFileAsync(model.Name, targetPath, ct))
+                {
+                    var appStatus = _status[model.Name] with { IsDownloaded = true, DownloadProgress = 1.0 };
+                    _status[model.Name] = appStatus;
+                    progress?.Report(appStatus);
+                    continue;
+                }
+                try { File.Delete(targetPath); } catch { }
             }
 
             // Download with progress and retry
@@ -111,15 +119,11 @@ public class ModelManagerService : IModelManager, IDisposable
                         }
                     }
 
-                    // Verify SHA256
-                    if (_manifest?.TryGetValue(model.Name, out var entry) == true && !string.IsNullOrEmpty(entry.Sha256))
+                    // Verify model integrity before exposing the file to inference.
+                    if (!await ValidateModelFileAsync(model.Name, tempPath, ct))
                     {
-                        var hash = await ComputeSha256Async(tempPath);
-                        if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
-                        {
-                            File.Delete(tempPath);
-                            throw new InvalidDataException($"SHA256 mismatch for {model.Name}");
-                        }
+                        File.Delete(tempPath);
+                        throw new InvalidDataException($"Downloaded model failed integrity validation: {model.Name}");
                     }
 
                     File.Move(tempPath, targetPath, overwrite: true);
@@ -334,6 +338,30 @@ public class ModelManagerService : IModelManager, IDisposable
         using var sha256 = SHA256.Create();
         var hash = await sha256.ComputeHashAsync(stream);
         return Convert.ToHexStringLower(hash);
+    }
+
+    private async Task<bool> ValidateModelFileAsync(string modelName, string filePath, CancellationToken ct)
+    {
+        if (!File.Exists(filePath))
+            return false;
+
+        var length = new FileInfo(filePath).Length;
+        if (length <= 0)
+            return false;
+
+        if (_manifest == null || !_manifest.TryGetValue(modelName, out var entry))
+            return true; // Manifest is optional, but empty files are never accepted.
+
+        if (entry.Size > 0 && length != entry.Size)
+            return false;
+
+        if (string.IsNullOrWhiteSpace(entry.Sha256))
+            return true;
+
+        ct.ThrowIfCancellationRequested();
+        var hash = await ComputeSha256Async(filePath);
+        ct.ThrowIfCancellationRequested();
+        return string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task DownloadManifestAsync(string modelsDir, CancellationToken ct)
