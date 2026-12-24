@@ -14,6 +14,7 @@ public partial class GenerationViewModel : ObservableObject
     private readonly IVideoEncoder _videoEncoder;
     private readonly IFileService _fileService;
     private readonly PromptDirector _promptDirector;
+    private readonly FrameEffectsProcessor _effectsProcessor;
     private CancellationTokenSource? _cts;
     public static readonly TimeSpan MaximumGenerationTime = TimeSpan.FromMinutes(15);
 
@@ -49,12 +50,14 @@ public partial class GenerationViewModel : ObservableObject
         IInferenceOrchestrator orchestrator,
         IVideoEncoder videoEncoder,
         IFileService fileService,
-        PromptDirector promptDirector)
+        PromptDirector promptDirector,
+        FrameEffectsProcessor effectsProcessor)
     {
         _orchestrator = orchestrator;
         _videoEncoder = videoEncoder;
         _fileService = fileService;
         _promptDirector = promptDirector;
+        _effectsProcessor = effectsProcessor;
     }
 
     partial void OnRequestChanged(string? value)
@@ -106,6 +109,11 @@ public partial class GenerationViewModel : ObservableObject
             // Run inference pipeline (background thread to keep UI responsive)
             var rawFrames = await Task.Run(
                 () => _orchestrator.GenerateVideoAsync(genRequest, progress, generationToken), generationToken);
+
+            // Apply only explicitly requested, inexpensive finishing effects.
+            StepName = "تطبيق المؤثرات الخفيفة";
+            rawFrames = _effectsProcessor.Apply(rawFrames, promptDirection,
+                genRequest.Width, genRequest.Height, generationToken);
 
             // Encode video
             StepName = "ترميز الفيديو";
