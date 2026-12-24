@@ -163,23 +163,12 @@ public class ModelManagerService : IModelManager, IDisposable
         if (_ortEnv == null || _ortEnv.IsInvalid)
             _ortEnv = OrtEnv.Instance();
 
-        InferenceSession? session = null;
-
-        // The Condor-class target is memory constrained. Prefer a small,
-        // sequential CPU session as the reliable baseline. Try NNAPI first,
-        // but fall back to CPU if the device driver/provider cannot load the graph.
-        try
-        {
-            using var nnapiOptions = CreateMobileSessionOptions(enableNnapi: true);
-            session = new InferenceSession(modelPath, nnapiOptions);
-            Console.WriteLine($"Loaded {modelName} with NNAPI.");
-        }
-        catch (Exception nnapiError)
-        {
-            Console.WriteLine($"NNAPI unavailable for {modelName}; using CPU: {nnapiError.Message}");
-            using var cpuOptions = CreateMobileSessionOptions(enableNnapi: false);
-            session = new InferenceSession(modelPath, cpuOptions);
-        }
+        // The Condor NOVA 60i uses a PowerVR GE8320 GPU and does not expose
+        // a dependable ONNX accelerator for this graph. Use the optimized CPU
+        // execution provider directly instead of paying NNAPI partition/setup
+        // costs and risking a driver-specific startup failure.
+        using var sessionOptions = CreateMobileSessionOptions();
+        InferenceSession session = new InferenceSession(modelPath, sessionOptions);
 
         // Force early validation to detect corrupt model files.
         try { _ = session.InputMetadata; }
@@ -198,13 +187,13 @@ public class ModelManagerService : IModelManager, IDisposable
         return true;
     }
 
-    private static SessionOptions CreateMobileSessionOptions(bool enableNnapi)
+    private static SessionOptions CreateMobileSessionOptions()
     {
         var options = new SessionOptions
         {
             ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-            IntraOpNumThreads = 2,
+            IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 4),
             InterOpNumThreads = 1,
             EnableCpuMemArena = true,
             EnableMemoryPattern = true
@@ -215,8 +204,6 @@ public class ModelManagerService : IModelManager, IDisposable
         options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
         options.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
 
-        if (enableNnapi)
-            options.AppendExecutionProvider_Nnapi(0);
 
         return options;
     }
