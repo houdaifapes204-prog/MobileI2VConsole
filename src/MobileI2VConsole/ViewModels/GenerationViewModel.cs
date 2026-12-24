@@ -13,6 +13,7 @@ public partial class GenerationViewModel : ObservableObject
     private readonly IInferenceOrchestrator _orchestrator;
     private readonly IVideoEncoder _videoEncoder;
     private readonly IFileService _fileService;
+    private readonly PromptDirector _promptDirector;
     private CancellationTokenSource? _cts;
     public static readonly TimeSpan MaximumGenerationTime = TimeSpan.FromMinutes(15);
 
@@ -47,11 +48,13 @@ public partial class GenerationViewModel : ObservableObject
     public GenerationViewModel(
         IInferenceOrchestrator orchestrator,
         IVideoEncoder videoEncoder,
-        IFileService fileService)
+        IFileService fileService,
+        PromptDirector promptDirector)
     {
         _orchestrator = orchestrator;
         _videoEncoder = videoEncoder;
         _fileService = fileService;
+        _promptDirector = promptDirector;
     }
 
     partial void OnRequestChanged(string? value)
@@ -85,6 +88,10 @@ public partial class GenerationViewModel : ObservableObject
                 ErrorMessage = "طلب التوليد غير صالح.";
                 return;
             }
+
+            // Analyze the prompt offline and persist the structured intent beside the result.
+            // This director is a deterministic rules engine; the current denoiser still has no text-conditioning input.
+            var promptDirection = _promptDirector.Analyze(genRequest.Prompt);
 
             var progress = new Progress<GenerationProgress>(p =>
             {
@@ -124,6 +131,10 @@ public partial class GenerationViewModel : ObservableObject
             var savedInfo = new FileInfo(videoPath);
             if (savedInfo.Length < 1024)
                 throw new IOException("ملف الفيديو الناتج فارغ أو غير مكتمل.");
+
+            var directionPath = Path.ChangeExtension(videoPath, ".prompt.json");
+            await File.WriteAllTextAsync(directionPath,
+                JsonSerializer.Serialize(promptDirection, new JsonSerializerOptions { WriteIndented = true }), generationToken);
 
             ResultPath = videoPath;
             Progress = 1.0;
