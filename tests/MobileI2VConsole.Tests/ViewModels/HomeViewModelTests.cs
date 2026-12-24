@@ -32,7 +32,7 @@ public class HomeViewModelTests
     [Fact]
     public void ApplyTemplate_SetsPromptText()
     {
-        var vm = new HomeViewModel(_mediaPickerMock.Object, _fileServiceMock.Object, _modelManagerMock.Object);
+        var vm = new HomeViewModel(_mediaPickerMock.Object, _fileServiceMock.Object, _modelManagerMock.Object, _inferenceMock.Object);
         var template = new PromptTemplate { Name = "Test", Prompt = "test prompt", Icon = "🔮" };
         vm.ApplyTemplateCommand.Execute(template);
         Assert.Equal("test prompt", vm.PromptText);
@@ -63,7 +63,6 @@ public class HomeViewModelTests
             new ModelStatus { ModelName = "vae_encoder.onnx", IsDownloaded = true, DownloadProgress = 1.0 },
             new ModelStatus { ModelName = "mobilei2v_unet.onnx", IsDownloaded = true, DownloadProgress = 1.0 },
             new ModelStatus { ModelName = "turbo_vaed.onnx", IsDownloaded = true, DownloadProgress = 1.0 },
-            new ModelStatus { ModelName = "vae_encoder.onnx", IsDownloaded = true, DownloadProgress = 1.0 }
         };
         _modelManagerMock.Setup(m => m.GetAllStatus()).Returns(statuses);
 
