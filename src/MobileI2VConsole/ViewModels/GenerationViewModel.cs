@@ -14,13 +14,13 @@ public partial class GenerationViewModel : ObservableObject
     private readonly IVideoEncoder _videoEncoder;
     private readonly IFileService _fileService;
     private CancellationTokenSource? _cts;
-    public static readonly TimeSpan MaximumGenerationTime = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan MaximumGenerationTime = TimeSpan.FromMinutes(15);
 
     [ObservableProperty]
     private string? request;
 
     [ObservableProperty]
-    private string stepName = "Preparing...";
+    private string stepName = "جارٍ التحضير...";
 
     [ObservableProperty]
     private double progress;
@@ -82,7 +82,7 @@ public partial class GenerationViewModel : ObservableObject
             var genRequest = JsonSerializer.Deserialize<GenerationRequest>(Request);
             if (genRequest == null)
             {
-                ErrorMessage = "Invalid generation request";
+                ErrorMessage = "طلب التوليد غير صالح.";
                 return;
             }
 
@@ -91,7 +91,7 @@ public partial class GenerationViewModel : ObservableObject
                 StepName = p.StepName;
                 Progress = p.OverallProgress;
                 if (p.TotalFrames > 0)
-                    ProgressText = $"Frame {p.CurrentFrame}/{p.TotalFrames} · {stopwatch.Elapsed:mm\\:ss}";
+                    ProgressText = $"الإطار {p.CurrentFrame}/{p.TotalFrames} · {stopwatch.Elapsed:mm\\:ss}";
                 else
                     ProgressText = $"{p.OverallProgress:P0} · {stopwatch.Elapsed:mm\\:ss}";
             });
@@ -101,14 +101,14 @@ public partial class GenerationViewModel : ObservableObject
                 () => _orchestrator.GenerateVideoAsync(genRequest, progress, generationToken), generationToken);
 
             // Encode video
-            StepName = "Encoding video";
+            StepName = "ترميز الفيديو";
             var outputPath = Path.Combine(_fileService.GetOutputDirectory(),
                 $"video_{DateTime.Now:yyyyMMddHHmmss}.mp4");
 
             var encodeProgress = new Progress<double>(p =>
             {
                 Progress = 0.9 + p * 0.1;
-                ProgressText = $"Encoding {p:P0} · {stopwatch.Elapsed:mm\\:ss}";
+                ProgressText = $"حفظ الفيديو {p:P0} · {stopwatch.Elapsed:mm\\:ss}";
             });
 
             var videoPath = await _videoEncoder.EncodeFramesAsync(
@@ -129,7 +129,7 @@ public partial class GenerationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = $"Generation failed: {ex.Message}";
+            ErrorMessage = $"فشل التوليد: {ex.Message}";
         }
         finally
         {
@@ -141,7 +141,7 @@ public partial class GenerationViewModel : ObservableObject
     private void Cancel()
     {
         _cts?.Cancel();
-        StepName = "Cancelling...";
+        StepName = "جارٍ الإلغاء...";
     }
 
     [RelayCommand]
