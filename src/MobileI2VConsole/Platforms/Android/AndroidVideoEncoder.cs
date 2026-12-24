@@ -3,6 +3,8 @@ using System.Linq;
 using Android.OS;
 using Java.Nio;
 using MobileI2VConsole.Services;
+using SkiaSharp;
+using System.Runtime.InteropServices;
 
 namespace MobileI2VConsole.Platforms.Android;
 
@@ -189,6 +191,159 @@ public class AndroidVideoEncoder : IVideoEncoder
         }
 
         return outputPath;
+    }
+
+    public Task<string> SaveFrameAsImageAsync(
+        byte[] rgbaFrame, string outputPath, int width, int height,
+        CancellationToken ct = default)
+    {
+        if (rgbaFrame == null || rgbaFrame.Length != checked(width * height * 4))
+            throw new ArgumentException("The reference frame is not a valid RGBA image.", nameof(rgbaFrame));
+
+        var directory = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            using var bitmap = new SKBitmap(
+                new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            Marshal.Copy(rgbaFrame, 0, bitmap.GetPixels(), rgbaFrame.Length);
+            using var image = SKImage.FromBitmap(bitmap);
+            using var data = image.Encode(SKEncodedImageFormat.Jpeg, 92);
+            if (data == null)
+                throw new IOException("Could not encode the continuation frame.");
+            using var stream = File.Create(outputPath);
+            data.SaveTo(stream);
+            stream.Flush();
+            return outputPath;
+        }, ct);
+    }
+
+    public Task<string> ConcatenateVideosAsync(
+        IReadOnlyList<string> inputPaths, string outputPath, int fps,
+        CancellationToken ct = default)
+    {
+        if (inputPaths == null || inputPaths.Count == 0)
+            throw new ArgumentException("At least one MP4 segment is required.", nameof(inputPaths));
+        if (fps <= 0)
+            throw new ArgumentOutOfRangeException(nameof(fps));
+
+        var directory = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        if (File.Exists(outputPath))
+            File.Delete(outputPath);
+
+        return Task.Run(() =>
+        {
+            using var muxer = new MediaMuxer(outputPath, 0); // MPEG-4 container
+            var outputTrack = -1;
+            var muxerStarted = false;
+            long timelineOffsetUs = 0;
+            long lastWrittenPtsUs = -1;
+            var frameDurationUs = 1_000_000L / fps;
+            const int bufferCapacity = 8 * 1024 * 1024;
+
+            try
+            {
+                foreach (var segmentPath in inputPaths)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!File.Exists(segmentPath))
+                        throw new FileNotFoundException("A generated MP4 segment is missing.", segmentPath);
+
+                    using var extractor = new MediaExtractor();
+                    extractor.SetDataSource(segmentPath);
+
+                    var videoTrack = -1;
+                    MediaFormat? videoFormat = null;
+                    for (var track = 0; track < extractor.TrackCount; track++)
+                    {
+                        var candidate = extractor.GetTrackFormat(track);
+                        var mime = candidate.GetString(MediaFormat.KeyMime);
+                        if (!string.IsNullOrEmpty(mime) && mime.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+                        {
+                            videoTrack = track;
+                            videoFormat = candidate;
+                            break;
+                        }
+                    }
+
+                    if (videoTrack < 0 || videoFormat == null)
+                        throw new InvalidDataException($"No video track was found in {Path.GetFileName(segmentPath)}.");
+
+                    if (outputTrack < 0)
+                    {
+                        outputTrack = muxer.AddTrack(videoFormat);
+                        muxer.Start();
+                        muxerStarted = true;
+                    }
+                    else
+                    {
+                        var mime = videoFormat.GetString(MediaFormat.KeyMime);
+                        if (!string.Equals(mime, "video/avc", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("All generated segments must use H.264 video.");
+                    }
+
+                    extractor.SelectTrack(videoTrack);
+                    using var buffer = ByteBuffer.AllocateDirect(bufferCapacity);
+                    var segmentLastPtsUs = -1L;
+
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        buffer.Clear();
+                        var sampleSize = extractor.ReadSampleData(buffer, 0);
+                        if (sampleSize < 0)
+                            break;
+
+                        var sampleTimeUs = extractor.SampleTime;
+                        if (sampleTimeUs < 0)
+                            throw new InvalidDataException("An MP4 segment contains a sample without a timestamp.");
+
+                        buffer.Position(0);
+                        buffer.Limit(sampleSize);
+
+                        var info = new MediaCodec.BufferInfo();
+                        info.Offset = 0;
+                        info.Size = sampleSize;
+                        info.PresentationTimeUs = timelineOffsetUs + sampleTimeUs;
+                        info.Flags = (MediaCodecBufferFlags)(int)extractor.SampleFlags;
+                        muxer.WriteSampleData(outputTrack, buffer, info);
+
+                        segmentLastPtsUs = sampleTimeUs;
+                        lastWrittenPtsUs = info.PresentationTimeUs;
+                        if (!extractor.Advance())
+                            break;
+                    }
+
+                    if (segmentLastPtsUs < 0)
+                        throw new InvalidDataException($"No encoded video samples were found in {Path.GetFileName(segmentPath)}.");
+
+                    timelineOffsetUs = lastWrittenPtsUs + frameDurationUs;
+                }
+
+                if (!muxerStarted || lastWrittenPtsUs < 0)
+                    throw new InvalidOperationException("No video samples were joined.");
+
+                muxer.Stop();
+                muxerStarted = false;
+            }
+            finally
+            {
+                if (muxerStarted)
+                {
+                    try { muxer.Stop(); } catch { }
+                }
+            }
+
+            if (!File.Exists(outputPath) || new FileInfo(outputPath).Length < 1024)
+                throw new IOException("The joined MP4 was not written correctly.");
+
+            return outputPath;
+        }, ct);
     }
 
     /// <summary>
