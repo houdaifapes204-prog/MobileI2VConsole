@@ -196,3 +196,8 @@ The release assets were downloaded successfully and opened with ONNX Runtime. Ac
 - `qwen2_encoder.onnx` is absent from the release bundle.
 
 The first audit run failed only because the script treated the absent optional Qwen file as a fatal missing file; the graph inspection itself succeeded. The audit script was corrected so only the three required runtime models are mandatory and Qwen remains explicitly optional. A fresh audit run is queued after that fix.
+
+
+### Lightweight effects implementation
+
+Added `FrameEffectsProcessor.cs` and registered it in the app. When the user prompt explicitly requests supported finishing effects, the generated RGBA frames are processed in place (no duplicate frame buffers): warm/cool grade, vignette, and deterministic fine film grain. Processing checks cancellation between frames and validates RGBA frame dimensions. It runs after model decode and before MP4 encoding. It does not add synthetic frames, extend duration, or pretend to create new AI scene content. Unsupported effects such as semantic glow remain metadata-only until implemented properly.
