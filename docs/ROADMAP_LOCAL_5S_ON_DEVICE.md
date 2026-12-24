@@ -92,3 +92,28 @@ Create a read-only model audit report from the current ONNX files and runtime:
 2. compare those facts with the official checkpoint/export documentation;
 3. identify exactly what is missing for text conditioning and 5-second temporal output;
 4. publish a candidate decision with memory and Android compatibility evidence before changing inference code.
+
+## Research correction and implementation priority (2026-12-24)
+
+The official MobileI2V repository clarifies that the original research pipeline does include text conditioning and instructs users to download Qwen2-0.5B, alongside its VAE and hybrid transformer. Therefore, the app's current `SupportsTextPrompt = false` is a limitation of this Android port/checkpoint export, not proof that the research model family cannot use prompts. The Android port must be audited against the official pipeline before choosing a replacement.
+
+Official references:
+- https://github.com/hustvl/MobileI2V
+- https://huggingface.co/hustvl/MobileI2V
+- https://hustvl.github.io/MobileI2V/
+
+Important hardware caveat: the published mobile speed result is not a benchmark on the Condor NOVA 60i. Do not promise comparable speed or 720p output on this device.
+
+### Revised single objective
+Deliver the best coherent, prompt-guided 5-second image-to-video result that can run fully on the Condor NOVA 60i, while staying within measured memory and thermal limits. Quality and stability outrank resolution or nominal FPS.
+
+### Engineering order (do not skip gates)
+1. **Audit the actual Android export first.** Compare each ONNX graph's input/output names, shapes, dtypes, and model hashes with the official MobileI2V pipeline. Specifically verify whether Qwen2-0.5B text encoder/tokenizer and prompt embeddings are absent, and identify the exact conditioning inputs expected by the transformer.
+2. **Restore genuine prompt conditioning if compatible.** Export/quantize the correct text encoder and tokenizer only if Android inference can run them within measured RAM. Do not pass prompt text to the model as a no-op or claim it affects generation.
+3. **Prove the temporal model capability.** Official examples show variable training clip lengths (e.g. 17 or 25 frames); they do not by themselves establish native 5-second generation. Inspect model config/training code and test a supported longer temporal length. If the checkpoint is fixed at 17 frames, extending tensor dimensions is not a valid solution.
+4. **Choose a real 5-second strategy based on evidence.** Prefer a checkpoint trained/distilled for the longer temporal window. Consider continuation chunks only if the model has been trained for temporal continuation and can condition on previous-frame/latent context; reject simple independent clip concatenation, looping, or frozen-frame padding.
+5. **Optimize for the actual phone.** Start with the lowest viable resolution/profile, FP16 where supported, bounded/incremental decode buffers, sequential model loading, explicit session disposal, and CPU fallback. Benchmark any Android accelerator against CPU; do not assume GPU/NPU support.
+6. **Acceptance tests before release.** Verify exactly 5 seconds of decodable MP4, genuine generated temporal motion (not padding), prompt adherence, subject consistency, peak RAM, thermal behavior, elapsed time, repeat-run stability, and preservation of existing downloaded models/results during app updates.
+
+### Current immediate task
+Produce a factual ONNX/model audit report and a small compatibility proof of concept. Do not change the production inference pipeline or replace existing model files until the report proves the selected path is viable. If the phone cannot meet the objective with available checkpoints, state the limitation plainly and keep the current working app intact rather than shipping fake duration or misleading prompt controls.
