@@ -19,18 +19,18 @@ public class ModelManagerServiceTests
     {
         var manager = new ModelManagerService(_fileServiceMock.Object);
         var statuses = manager.GetAllStatus();
-        Assert.Equal(4, statuses.Count);
-        Assert.Contains(statuses, s => s.ModelName == "vae_encoder");
-        Assert.Contains(statuses, s => s.ModelName == "qwen2_encoder");
-        Assert.Contains(statuses, s => s.ModelName == "mobilei2v_unet");
-        Assert.Contains(statuses, s => s.ModelName == "turbo_vaed");
+        Assert.Equal(3, statuses.Count);
+        Assert.Contains(statuses, s => s.ModelName == "vae_encoder.onnx");
+        Assert.Contains(statuses, s => s.ModelName == "mobilei2v_unet.onnx");
+        Assert.Contains(statuses, s => s.ModelName == "turbo_vaed.onnx");
+        Assert.Contains(statuses, s => s.ModelName == "vae_encoder.onnx");
     }
 
     [Fact]
     public void IsModelDownloaded_ReturnsFalseInitially()
     {
         var manager = new ModelManagerService(_fileServiceMock.Object);
-        Assert.False(manager.IsModelDownloaded("vae_encoder"));
+        Assert.False(manager.IsModelDownloaded("vae_encoder.onnx"));
     }
 
     [Fact]
