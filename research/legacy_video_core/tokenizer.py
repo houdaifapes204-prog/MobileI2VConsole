@@ -68,8 +68,6 @@ class ByteBPETokenizer:
                     out.append(tokens[index])
                     index += 1
             tokens = out
-            if len(tokens) <= max_tokens - 2:
-                break
         tokens = tokens[: max_tokens - 2]
         return [BOS_ID, *tokens, EOS_ID]
 
