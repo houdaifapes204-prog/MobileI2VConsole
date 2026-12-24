@@ -50,4 +50,17 @@
     <PackageReference Include="SkiaSharp" Version="4.148.0" />
   </ItemGroup>
 
+  <!-- Prevent the Linux ARM64 ONNX Runtime binary from being copied into Android APKs.
+       Android's correct libonnxruntime.so is supplied by the package's Android AAR. -->
+  <Target Name="_RemoveLinuxOnnxNativeAssets"
+          Condition="$([System.String]::Copy('$(TargetFramework)').Contains('-android'))"
+          AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+                            Condition="$([System.String]::Copy('%(NativeCopyLocalItems.PathInPackage)').Contains('linux-'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(ResolvedFileToPublish.PathInPackage)').Contains('linux-'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>
