@@ -26,15 +26,19 @@ jobs:
       - name: Install ONNX Runtime
         run: python -m pip install --upgrade pip onnxruntime
       - name: Download the currently published Android model bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p model-audit
-          base="https://github.com/\${GITHUB_REPOSITORY}/releases/download/mobilei2v-models-v1"
+          gh release download mobilei2v-models-v1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "vae_encoder.onnx" \
+            --pattern "mobilei2v_unet.onnx" \
+            --pattern "turbo_vaed.onnx" \
+            --dir model-audit
           for file in vae_encoder.onnx mobilei2v_unet.onnx turbo_vaed.onnx; do
-            curl --fail --location --retry 8 --retry-all-errors \
-              --connect-timeout 30 --max-time 7200 \
-              "$base/$file" -o "model-audit/$file"
             test -s "model-audit/$file"
           done
       - name: Inspect actual ONNX inputs and outputs
