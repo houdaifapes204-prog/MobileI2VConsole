@@ -1,4 +1,5 @@
 using Android.Media;
+using System.Linq;
 using Android.OS;
 using Java.Nio;
 using MobileI2VConsole.Services;
@@ -173,10 +174,19 @@ public class AndroidVideoEncoder : IVideoEncoder
         }
         mediaMuxer.Release();
 
-        ct.ThrowIfCancellationRequested();
+        if (ct.IsCancellationRequested)
+        {
+            if (File.Exists(outputPath)) File.Delete(outputPath);
+            ct.ThrowIfCancellationRequested();
+        }
 
-        if (!File.Exists(outputPath))
-            throw new InvalidOperationException("Video encoding failed — output file not created");
+        if (!muxerStarted || frameCount == 0 || !File.Exists(outputPath) ||
+            new FileInfo(outputPath).Length == 0)
+        {
+            if (File.Exists(outputPath)) File.Delete(outputPath);
+            throw new InvalidOperationException(
+                "Video encoding produced no valid H.264 samples; no MP4 was saved.");
+        }
 
         return outputPath;
     }
