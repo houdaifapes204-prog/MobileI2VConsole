@@ -46,8 +46,9 @@
                    BackgroundColor="#252A38" TextColor="White"
                    PlaceholderColor="Gray" />
 
-            <Label Text="حركات جاهزة" FontSize="12" TextColor="Gray" />
-            <CollectionView IsVisible="False" ItemsSource="{Binding PromptTemplates}"
+            <Label Text="قوالب الحركة" FontSize="13" FontAttributes="Bold" />
+            <Label Text="هذه القوالب للعرض فقط؛ النموذج الحالي لا يطبّق وصف الحركة على الفيديو بعد." FontSize="11" TextColor="Gray" />
+            <CollectionView IsVisible="True" ItemsSource="{Binding PromptTemplates}"
                             HeightRequest="54" ItemsLayout="HorizontalList">
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
