@@ -1,0 +1,72 @@
+name: Android APK build
+
+on:
+  push:
+    branches:
+      - fix/model-storage-and-cleanup
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build installable Android APK
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: src/MobileI2VConsole/MobileI2VConsole.csproj
+
+      - name: Install Android MAUI workload
+        run: dotnet workload install maui-android
+
+      - name: Restore dependencies
+        run: dotnet restore src/MobileI2VConsole/MobileI2VConsole.csproj
+
+      - name: Build debug APK
+        run: >
+          dotnet publish src/MobileI2VConsole/MobileI2VConsole.csproj
+          --configuration Debug
+          --framework net10.0-android
+          --no-restore
+          -p:AndroidPackageFormat=apk
+          -p:EmbedAssembliesIntoApk=true
+
+      - name: Collect APK
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:GITHUB_WORKSPACE "artifacts"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          $apk = Get-ChildItem "src/MobileI2VConsole/bin/Debug/net10.0-android" -Filter "*.apk" -Recurse |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $apk) {
+            Write-Error "Build completed but no APK was produced."
+            exit 1
+          }
+          Copy-Item $apk.FullName (Join-Path $output "MobileI2V-debug.apk")
+          Get-Item (Join-Path $output "MobileI2V-debug.apk") | Format-List Name,Length,FullName
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileI2V-Android-Debug-APK
+          path: artifacts/MobileI2V-debug.apk
+          if-no-files-found: error
+          retention-days: 7
