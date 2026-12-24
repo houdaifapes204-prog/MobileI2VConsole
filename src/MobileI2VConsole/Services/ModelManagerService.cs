@@ -208,8 +208,8 @@ public class ModelManagerService : IModelManager, IDisposable
 
         // Avoid busy-spinning on low-power mobile CPUs. This trades a small
         // amount of peak throughput for lower idle CPU use and heat.
-        options.AddConfigEntry("session.intra_op.allow_spinning", "0");
-        options.AddConfigEntry("session.inter_op.allow_spinning", "0");
+        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+        options.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
 
         if (enableNnapi)
             options.AppendExecutionProvider_Nnapi(0);
