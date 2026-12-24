@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace MobileI2VConsole.Services;
@@ -21,7 +20,7 @@ public sealed class PromptDirector
             .Take(12)
             .ToArray();
 
-        var motion = BestMatch(normalized, new Dictionary<string, string[]>
+        var motionGroups = new Dictionary<string, string[]>
         {
             ["slow_camera_push"] = ["slow push in", "push in", "zoom in", "تقرب الكاميرا", "تقريب الكاميرا", "زوم للداخل", "rapprochement caméra"],
             ["camera_pull_back"] = ["pull back", "zoom out", "ابتعاد الكاميرا", "رجوع الكاميرا", "dézoom"],
@@ -34,7 +33,9 @@ public sealed class PromptDirector
             ["wind_motion"] = ["wind", "breeze", "leaves sway", "الريح", "الرياح", "نسيم", "الأوراق تتحرك", "vent"],
             ["water_motion"] = ["waves", "water flows", "موج", "الأمواج", "الماء يجري", "الماء يتحرك", "vagues"],
             ["static"] = ["static shot", "locked camera", "بدون حركة", "ثابت", "caméra fixe"]
-        });
+        };
+        var motions = MatchAll(normalized, motionGroups);
+        var motion = motions.FirstOrDefault();
 
         var camera = BestMatch(normalized, new Dictionary<string, string[]>
         {
@@ -72,6 +73,7 @@ public sealed class PromptDirector
             NormalizedPrompt = normalized,
             Clauses = clauses,
             Motion = motion,
+            Motions = motions,
             Camera = camera,
             Lighting = lighting,
             Effects = effects,
@@ -128,6 +130,7 @@ public sealed record PromptDirection
     public string NormalizedPrompt { get; init; } = string.Empty;
     public string[] Clauses { get; init; } = [];
     public string? Motion { get; init; }
+    public string[] Motions { get; init; } = [];
     public string? Camera { get; init; }
     public string? Lighting { get; init; }
     public string[] Effects { get; init; } = [];
