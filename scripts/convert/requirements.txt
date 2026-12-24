@@ -13,6 +13,7 @@
 
 torch>=2.1.0                  # upgrade to >=2.7.0 with --index-url cu126 for GPU
 torchvision>=0.16.0           # upgrade to >=0.22.0 with --index-url cu126 for GPU
+einops>=0.8.0                 # Mobiledit tensor rearrangement helpers
 onnx>=1.15.0
 onnxruntime>=1.18.0           # CPU-only; install onnxruntime-gpu>=1.19.0 instead for GPU
 transformers>=4.44.0          # Qwen2 support requires >= 4.44.0
