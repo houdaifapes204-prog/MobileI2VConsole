@@ -34,6 +34,9 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     private const int LatentFrames = 3;
     private const int UnetLatentChannels = 128;
     private const int OutputFrames = 17;
+    // The published hybrid_371 checkpoint is sampled with the official 30-step FlowEuler schedule.
+    private const int SamplingSteps = 30;
+    private const float FlowShift = 3.0f;
     private const int VaeOutputW = 1280;
     private const int VaeOutputH = 736;
 
@@ -60,9 +63,9 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         CancellationToken ct = default)
     {
         if (request.Width != 1280 || request.Height != 720 ||
-            request.FrameCount != OutputFrames || request.Fps != 17 || request.DiffusionSteps != 2)
+            request.FrameCount != OutputFrames || request.Fps != 17 || request.DiffusionSteps != SamplingSteps)
             throw new NotSupportedException(
-                "The current checkpoint supports only 1280×720, 17 frames, 17 FPS, and 2 denoising steps (about 1 second).");
+                "The current checkpoint supports one native segment of 1280×720, 17 frames, 17 FPS, and 30 FlowEuler steps.");
 
         if (!string.IsNullOrWhiteSpace(request.Prompt))
             Console.Error.WriteLine("MobileI2V hybrid checkpoint does not currently use text prompts; generation is image-conditioned.");
@@ -234,12 +237,12 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     // checkpoint: its transformer blocks do not consume caption embeddings.
 
     // ──────────────────────────────────────────────────────────────────────
-    //  UNet 2-Step Denoising — image-conditioned latent → 17-frame latent
+    //  FlowEuler Denoising — image-conditioned latent → 17-frame latent
     // ──────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Runs the MobileI2V UNet for the specified number of diffusion steps.
-    /// Each step predicts noise residuals and denoises the latent.
+    /// Runs the published MobileI2V checkpoint with the reference FlowEuler schedule.
+    /// The public hybrid_371 checkpoint uses 30 sampling steps and a shifted flow schedule.
     /// Produces the model's native three-latent-frame input for 17 decoded frames.
     /// </summary>
     private async Task<float[]> RunUnetDenoisingAsync(
@@ -274,21 +277,26 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             // One mask value per latent token: only the first latent frame is fixed.
             var condMask = new float[LatentFrames * plane];
             Array.Fill(condMask, 1f, 0, plane);
-            float[] timesteps = { 1000f, 760f };
-            float[] sigmas = { 1f, 0.76f, 0f };
-
-            for (int step = 0; step < timesteps.Length; step++)
+            for (int step = 0; step < SamplingSteps; step++)
             {
                 ct.ThrowIfCancellationRequested();
-                ReportProgress(progress, $"Denoising ({step + 1}/2)",
-                    ProgressDiffusionStart + (step + 1) / 2.0 * (ProgressDiffusionEnd - ProgressDiffusionStart),
-                    step + 1, 2);
+
+                // FlowMatchEulerDiscreteScheduler(shift: 3.0), matching the official MobileI2V sampler.
+                float baseSigma = 1f - step / (float)SamplingSteps;
+                float nextBaseSigma = 1f - (step + 1) / (float)SamplingSteps;
+                float sigma = FlowShift * baseSigma / (1f + (FlowShift - 1f) * baseSigma);
+                float nextSigma = FlowShift * nextBaseSigma / (1f + (FlowShift - 1f) * nextBaseSigma);
+                float timestep = sigma * 1000f;
+
+                ReportProgress(progress, $"FlowEuler ({step + 1}/{SamplingSteps})",
+                    ProgressDiffusionStart + (step + 1) / (double)SamplingSteps * (ProgressDiffusionEnd - ProgressDiffusionStart),
+                    step + 1, SamplingSteps);
 
                 var inputs = new[]
                 {
                     CreateNamedValueForFloatData(session, "latent", current,
                         new[] { 1, UnetLatentChannels, LatentFrames, LatentH, LatentW }),
-                    CreateNamedValueForFloatData(session, "timestep", new[] { timesteps[step] }, new[] { 1 }),
+                    CreateNamedValueForFloatData(session, "timestep", new[] { timestep }, new[] { 1 }),
                     CreateNamedValueForFloatData(session, "cond_mask", condMask,
                         new[] { 1, LatentFrames * plane }),
                     CreateNamedValueForFloatData(session, "flow_score", new[] { 2f }, new[] { 1 })
@@ -299,7 +307,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
                 if (prediction.Length != latentSize)
                     throw new InvalidDataException($"Transformer returned {prediction.Length} values; expected {latentSize}.");
 
-                float delta = sigmas[step + 1] - sigmas[step];
+                float delta = nextSigma - sigma;
                 for (int i = 0; i < latentSize; i++)
                     current[i] += prediction[i] * delta;
 
