@@ -22,14 +22,14 @@ public sealed class PromptDirector
 
         var motionGroups = new Dictionary<string, string[]>
         {
-            ["slow_camera_push"] = ["slow push in", "push in", "zoom in", "تقرب الكاميرا", "تقريب الكاميرا", "زوم للداخل", "rapprochement caméra"],
-            ["camera_pull_back"] = ["pull back", "zoom out", "ابتعاد الكاميرا", "رجوع الكاميرا", "dézoom"],
+            ["slow_camera_push"] = ["slow push in", "push in", "zoom in", "camera moves closer", "camera approaches", "تقرب الكاميرا", "الكاميرا تقترب", "الكاميرا تقرب", "الكاميرا تتقدم", "تقريب الكاميرا", "زوم للداخل", "زوم ان", "rapprochement caméra"],
+            ["camera_pull_back"] = ["pull back", "zoom out", "camera moves away", "الكاميرا تبتعد", "ابتعاد الكاميرا", "رجوع الكاميرا", "dézoom"],
             ["pan_left"] = ["pan left", "move left", "لليسار", "تحرك يسارا", "دور لليسار", "vers la gauche"],
             ["pan_right"] = ["pan right", "move right", "لليمين", "تحرك يمينا", "دور لليمين", "vers la droite"],
             ["orbit"] = ["orbit", "circle around", "دور حول", "تدور حول", "caméra orbitale"],
             ["tilt"] = ["tilt up", "tilt down", "رفع الكاميرا", "خفض الكاميرا", "انظر للأعلى", "انظر للأسفل"],
-            ["subject_walk"] = ["walk", "walking", "يمشي", "تمشي", "يمشيو", "marche"],
-            ["subject_run"] = ["run", "running", "يركض", "تجري", "يجري", "court"],
+            ["subject_walk"] = ["walk", "walking", "person walks", "الشخص يمشي", "يمشي", "تمشي", "يمشيو", "مارش", "marche"],
+            ["subject_run"] = ["run", "running", "person runs", "الشخص يركض", "يركض", "تجري", "يجري", "court"],
             ["wind_motion"] = ["wind", "breeze", "leaves sway", "الريح", "الرياح", "نسيم", "الأوراق تتحرك", "vent"],
             ["water_motion"] = ["waves", "water flows", "موج", "الأمواج", "الماء يجري", "الماء يتحرك", "vagues"],
             ["static"] = ["static shot", "locked camera", "بدون حركة", "ثابت", "caméra fixe"]
