@@ -1,0 +1,53 @@
+name: Export and publish MobileI2V ONNX models
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    name: Convert and publish model bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: scripts/convert/requirements.txt
+
+      - name: Install conversion dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r scripts/convert/requirements.txt
+
+      - name: Export the three runtime models
+        run: |
+          python scripts/convert/convert_all.py --output ./model-bundle --device cpu
+
+      - name: Validate bundle files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in vae_encoder.onnx mobilei2v_unet.onnx turbo_vaed.onnx models_manifest.json; do
+            test -s "model-bundle/$file"
+          done
+          ls -lh model-bundle
+
+      - name: Publish public model release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="mobilei2v-models-v1"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" model-bundle/vae_encoder.onnx model-bundle/mobilei2v_unet.onnx model-bundle/turbo_vaed.onnx model-bundle/models_manifest.json --clobber
+          else
+            gh release create "$tag" model-bundle/vae_encoder.onnx model-bundle/mobilei2v_unet.onnx model-bundle/turbo_vaed.onnx model-bundle/models_manifest.json --title "MobileI2V ONNX model bundle" --notes "Generated from the repository conversion scripts. Runtime outputs are fixed to 17 frames at 1280x720."
+          fi
