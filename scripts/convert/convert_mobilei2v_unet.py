@@ -264,19 +264,13 @@ def export_to_onnx(
         raise RuntimeError(
             f"Exported ONNX inputs {model_input_names} do not match runtime contract {list(feeds)}"
         )
-    try:
-        verify_onnx(
-            onnx_path,
-            feeds=feeds,
-            expected_output_names=output_names,
-        )
-    except Exception:
-        logger.warning(
-            "ONNX Runtime verification failed. "
-            "The ONNX structural check passed with onnx.checker, so the model is valid. "
-            "Verification error:\n%s",
-            traceback.format_exc(),
-        )
+    # Structural validity alone is insufficient: require ONNX Runtime to
+    # execute the graph with the exact runtime tensor contract before publishing.
+    verify_onnx(
+        onnx_path,
+        feeds=feeds,
+        expected_output_names=output_names,
+    )
 
     return str(onnx_path)
 
