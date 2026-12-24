@@ -24,6 +24,7 @@ public partial class HomeViewModel : ObservableObject
     public ObservableCollection<PromptTemplate> PromptTemplates { get; } = new();
     public bool IsDownloadNeeded => !IsModelDownloaded;
     public bool IsImageSelected => !string.IsNullOrWhiteSpace(SelectedImagePath) && File.Exists(SelectedImagePath);
+    public bool IsImageMissing => !IsImageSelected;
     public bool CanDownload => !IsDownloading && !IsModelDownloaded;
     public bool CanGenerate => IsModelDownloaded && IsImageSelected && !IsDownloading;
 
@@ -45,6 +46,7 @@ public partial class HomeViewModel : ObservableObject
         ImagePreview = !string.IsNullOrWhiteSpace(value) && File.Exists(value)
             ? ImageSource.FromFile(value) : null;
         OnPropertyChanged(nameof(IsImageSelected));
+        OnPropertyChanged(nameof(IsImageMissing));
         OnPropertyChanged(nameof(CanGenerate));
     }
 
@@ -153,21 +155,13 @@ public partial class HomeViewModel : ObservableObject
         });
     }
 
-    private async Task CheckAndExtractModelsAsync()
+    private Task CheckAndExtractModelsAsync()
     {
-        try
-        {
-            DownloadStatusText = "التحقق من ملفات النموذج…";
-            var success = await _modelManager.DownloadModelsAsync(null, CancellationToken.None);
-            IsModelDownloaded = success && _modelManager.GetAllStatus().All(s => s.IsDownloaded);
-            DownloadStatusText = IsModelDownloaded
-                ? "ملفات النموذج جاهزة"
-                : "حمّل ملفات النموذج للبدء";
-        }
-        catch
-        {
-            IsModelDownloaded = false;
-            DownloadStatusText = "تعذّر التحقق؛ تحقق من الاتصال ثم أعد التحميل";
-        }
-    }
+        // Only inspect local files on startup. Large model downloads require
+        // an explicit tap on the download button.
+        IsModelDownloaded = _modelManager.GetAllStatus().All(s => s.IsDownloaded);
+        DownloadStatusText = IsModelDownloaded
+            ? "ملفات النموذج جاهزة"
+            : "حمّل ملفات النموذج للبدء";
+        return Task.CompletedTask;
 }
