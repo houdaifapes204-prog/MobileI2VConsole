@@ -17,7 +17,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
 
     // ── Model input dimensions ─────────────────────────────────────────────
     private const int VaeInputWidth = 1280;
-    private const int VaeInputHeight = 736; // padded 720p input required by the released model
+    private const int VaeInputHeight = 720;
     private const int LatentH = 23;
     private const int LatentW = 40;
     private const int LatentFrames = 3;
@@ -189,10 +189,10 @@ public class InferenceOrchestrator : IInferenceOrchestrator
                 throw new InvalidOperationException("VAE encoder model not loaded.");
             var inputs = new[]
             {
-                CreateNamedValueForFloatData(session, "latents", preprocessedImage,
-                    new[] { 1, 3, 1, VaeInputHeight, VaeInputWidth })
+                CreateNamedValueForFloatData(session, "pixel_values", preprocessedImage,
+                    new[] { 1, 3, VaeInputHeight, VaeInputWidth })
             };
-            using var results = session.Run(inputs, new[] { "sample0" });
+            using var results = session.Run(inputs, new[] { "latent" });
             var latent = ReadFloat16Output(results[0]);
             int expected = UnetLatentChannels * LatentH * LatentW;
             if (latent.Length != expected)
