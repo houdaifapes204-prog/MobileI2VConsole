@@ -218,14 +218,27 @@ public class ModelManagerService : IModelManager, IDisposable
         return Path.Combine(_fileService.GetModelsDirectory(), modelName);
     }
 
-    public IReadOnlyList<ModelStatus> GetAllStatus() =>
-        Models.Select(m => _status.GetValueOrDefault(m.Name, new ModelStatus
+    public IReadOnlyList<ModelStatus> GetAllStatus()
+    {
+        // Reconcile persisted model files on every status read. The in-memory
+        // dictionary is recreated when the app process starts.
+        foreach (var model in Models)
         {
-            ModelName = m.Name,
-            DownloadProgress = 0,
-            IsDownloaded = false,
-            IsLoaded = false
-        })).ToList().AsReadOnly();
+            var path = Path.Combine(_fileService.GetModelsDirectory(), model.Name);
+            if (File.Exists(path))
+            {
+                var current = _status[model.Name];
+                _status[model.Name] = current with { IsDownloaded = true, DownloadProgress = 1.0 };
+            }
+            else
+            {
+                var current = _status[model.Name];
+                _status[model.Name] = current with { IsDownloaded = false, DownloadProgress = 0.0, IsLoaded = false };
+            }
+        }
+
+        return Models.Select(m => _status[m.Name]).ToList().AsReadOnly();
+    }
 
     public async Task ClearCacheAsync()
     {
