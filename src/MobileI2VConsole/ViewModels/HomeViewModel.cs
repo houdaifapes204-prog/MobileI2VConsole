@@ -133,7 +133,7 @@ public partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task DownloadModelsAsync()
     {
-        if (IsDownloading || IsModelDownloaded) return;
+        if (IsDownloading) return;
         IsDownloading = true;
         DownloadProgress = 0;
         DownloadStatusText = "جارٍ تحميل ملفات النموذج…";
