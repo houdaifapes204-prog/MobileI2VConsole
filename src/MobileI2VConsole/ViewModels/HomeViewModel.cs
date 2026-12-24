@@ -13,6 +13,7 @@ public partial class HomeViewModel : ObservableObject
     private readonly IMediaPickerService _mediaPicker;
     private readonly IModelManager _modelManager;
     private readonly IInferenceOrchestrator _inference;
+    private bool _initialized;
 
     [ObservableProperty] private string? selectedImagePath;
     [ObservableProperty] private string? promptText;
@@ -63,8 +64,34 @@ public partial class HomeViewModel : ObservableObject
         _mediaPicker = mediaPicker;
         _modelManager = modelManager;
         _inference = inference;
-        _ = LoadPromptTemplatesAsync();
-        _ = CheckAndExtractModelsAsync();
+    }
+
+    // Run optional startup work only after the first page is visible.
+    // Never start unobserved async work from a view-model constructor.
+    public async Task InitializeAsync()
+    {
+        if (_initialized) return;
+        _initialized = true;
+
+        try
+        {
+            await LoadPromptTemplatesAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Prompt template initialization failed: {ex}");
+        }
+
+        try
+        {
+            await CheckAndExtractModelsAsync();
+        }
+        catch (Exception ex)
+        {
+            IsModelDownloaded = false;
+            DownloadStatusText = "تعذر فحص ملفات النموذج؛ يمكنك إعادة الفحص من الزر.";
+            System.Diagnostics.Debug.WriteLine($"Model status initialization failed: {ex}");
+        }
     }
 
     private async Task LoadPromptTemplatesAsync()
