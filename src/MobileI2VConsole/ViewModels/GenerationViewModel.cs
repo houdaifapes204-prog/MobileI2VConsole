@@ -120,7 +120,7 @@ public partial class GenerationViewModel : ObservableObject
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !(_cts?.IsCancellationRequested ?? false))
         {
-            ErrorMessage = "انتهت مهلة التوليد (5 دقائق). خفّض إعدادات الجودة أو جرّب لاحقاً.";
+            ErrorMessage = "انتهت مهلة التوليد (15 دقيقة). جرّب مرة أخرى بعد إغلاق التطبيقات الأخرى.";
             StepName = "انتهت المهلة";
         }
         catch (OperationCanceledException)
