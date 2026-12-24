@@ -57,7 +57,8 @@ The product target is an editable project with a maximum timeline duration of 30
 
 ## Work completed in the current branch
 
-- Home screen simplified with Arabic labels and clear image/prompt/model/generate flow.
+- Home screen simplified with Arabic right-to-left labels and clear image/prompt/model/generate flow.
+- Added `VideoProject` and `VideoShot` data models with a strict 300-second cap and unit tests.
 - Image preview visibility now follows actual image selection state.
 - The app no longer marks models ready through a hardcoded success value.
 - Startup checks existing model files without silently starting large downloads; downloading requires the user's tap.
