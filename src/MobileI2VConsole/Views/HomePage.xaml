@@ -24,7 +24,7 @@
                            IsVisible="{Binding IsImageSelected}" />
                     <Label Text="الصورة المختارة تظهر هنا"
                            HorizontalOptions="Center" VerticalOptions="Center"
-                           TextColor="LightGray" IsVisible="{Binding IsImageSelected, Converter={x:Null}}" />
+                           TextColor="LightGray" IsVisible="{Binding IsImageMissing}" />
                 </Grid>
             </Border>
 
