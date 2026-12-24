@@ -499,14 +499,25 @@ class Attention(nn.Module):
             self.q_norm = nn.Identity()
             self.k_norm = nn.Identity()
 
-    def _compute_rope_positions(self, q, T):
-        """Compute RoPE positions from token count and temporal factor."""
-        B, H, N, D = q.shape
-        S = N // T
-        h_spatial = int(math.isqrt(S))
-        w_spatial = (S + h_spatial - 1) // h_spatial
-        pos_thw = self.position_getter(B, t=T, h=h_spatial, w=w_spatial, device=q.device)
-        return pos_thw
+    def _compute_rope_positions(self, q, T, HW=None):
+        """Build RoPE coordinates from the real latent grid, not a guessed square."""
+        B, heads, N, D = q.shape
+        if HW is not None:
+            h_spatial, w_spatial = int(HW[0]), int(HW[1])
+        else:
+            # Fallback for callers that do not provide the grid.
+            S = N // T
+            h_spatial = int(math.isqrt(S))
+            w_spatial = (S + h_spatial - 1) // h_spatial
+        expected_tokens = int(T) * h_spatial * w_spatial
+        if expected_tokens != N:
+            raise ValueError(
+                f"RoPE grid mismatch: tokens={N}, T={T}, H={h_spatial}, "
+                f"W={w_spatial}, expected={expected_tokens}"
+            )
+        return self.position_getter(
+            B, t=T, h=h_spatial, w=w_spatial, device=q.device
+        )
 
     def forward(self, x, HW=None, T=None):
         B, N, C = x.shape
@@ -524,7 +535,7 @@ class Attention(nn.Module):
         # Apply RoPE3D
         if T is None:
             T = 3  # default fallback
-        pos_thw = self._compute_rope_positions(q, T)
+        pos_thw = self._compute_rope_positions(q, T, HW)
         q = self.rope(q, pos_thw)
         k = self.rope(k, pos_thw)
 
@@ -571,14 +582,25 @@ class LiteLA(nn.Module):
         self.rope = RoPE3D()
         self.position_getter = PositionGetter3D()
 
-    def _compute_rope_positions(self, q, T):
-        """Compute RoPE positions from tensor shape and temporal factor."""
-        B, h, N, D = q.shape
-        S = N // T
-        h_spatial = int(math.isqrt(S))
-        w_spatial = (S + h_spatial - 1) // h_spatial
-        pos_thw = self.position_getter(B, t=T, h=h_spatial, w=w_spatial, device=q.device)
-        return pos_thw
+    def _compute_rope_positions(self, q, T, HW=None):
+        """Build RoPE coordinates from the real latent grid, not a guessed square."""
+        B, heads, N, D = q.shape
+        if HW is not None:
+            h_spatial, w_spatial = int(HW[0]), int(HW[1])
+        else:
+            # Fallback for callers that do not provide the grid.
+            S = N // T
+            h_spatial = int(math.isqrt(S))
+            w_spatial = (S + h_spatial - 1) // h_spatial
+        expected_tokens = int(T) * h_spatial * w_spatial
+        if expected_tokens != N:
+            raise ValueError(
+                f"RoPE grid mismatch: tokens={N}, T={T}, H={h_spatial}, "
+                f"W={w_spatial}, expected={expected_tokens}"
+            )
+        return self.position_getter(
+            B, t=T, h=h_spatial, w=w_spatial, device=q.device
+        )
 
     def attn_matmul(self, q, k, v):
         q = self.kernel_func(q)
@@ -613,7 +635,7 @@ class LiteLA(nn.Module):
         # Apply RoPE3D
         if T is None:
             T = 3  # default fallback
-        pos_thw = self._compute_rope_positions(q, T)
+        pos_thw = self._compute_rope_positions(q, T, HW)
         q = self.rope(q, pos_thw)
         k = self.rope(k, pos_thw)
 
