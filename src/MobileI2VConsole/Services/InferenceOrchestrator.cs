@@ -8,7 +8,7 @@ namespace MobileI2VConsole.Services;
 
 /// <summary>
 /// Core pipeline coordinator for image-to-video generation.
-/// Orchestrates VAE encode → Qwen2 text encode → UNet denoising → Turbo-VAED decode.
+/// Orchestrates LTX-VAE encode → MobileI2V FlowEuler denoising → Turbo-VAED decode.
 /// </summary>
 public class InferenceOrchestrator : IInferenceOrchestrator
 {
@@ -29,14 +29,12 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     // ── Pipeline progress boundaries ───────────────────────────────────────
     private const double ProgressLoadingModels = 0.00;
     private const double ProgressEncodingImage = 0.10;
-    private const double ProgressEncodingText  = 0.15;
     private const double ProgressDiffusionStart = 0.15;
     private const double ProgressDiffusionEnd   = 0.85;
     private const double ProgressDecodingStart  = 0.85;
     private const double ProgressDecodingEnd    = 0.95;
     private const double ProgressSavingStart    = 0.95;
     private const double ProgressComplete       = 1.00;
-    private const int TotalPipelineSteps        = 6;
 
     public InferenceOrchestrator(IModelManager modelManager, IFileService fileService)
     {
@@ -50,6 +48,12 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         IProgress<GenerationProgress>? progress = null,
         CancellationToken ct = default)
     {
+        if (request.Width != 1280 || request.Height != 720 || request.FrameCount != OutputFrames)
+            throw new NotSupportedException("This model currently outputs 17 frames at 1280×720 (about 1 second at 17 FPS).");
+
+        if (!string.IsNullOrWhiteSpace(request.Prompt))
+            Console.Error.WriteLine("MobileI2V hybrid checkpoint does not currently use text prompts; generation is image-conditioned.");
+
         var result = new byte[OutputFrames][];
 
         try
