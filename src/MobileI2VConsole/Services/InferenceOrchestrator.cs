@@ -16,13 +16,15 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     private readonly IFileService _fileService;
 
     // ── Model input dimensions ─────────────────────────────────────────────
-    private const int VaeInputSize = 512;        // VAE encoder expects 512×512
-    private const int LatentH = VaeInputSize / 8; // 64
-    private const int LatentW = VaeInputSize / 8; // 64
+    private const int VaeInputWidth = 1280;
+    private const int VaeInputHeight = 736; // padded 720p input required by the released model
+    private const int LatentH = 23;
+    private const int LatentW = 40;
+    private const int LatentFrames = 3;
     private const int UnetLatentChannels = 128;
     private const int OutputFrames = 17;
     private const int VaeOutputW = 1280;
-    private const int VaeOutputH = 720;
+    private const int VaeOutputH = 736;
 
     // ── Pipeline progress boundaries ───────────────────────────────────────
     private const double ProgressLoadingModels = 0.00;
@@ -58,7 +60,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             ReportProgress(progress, "Loading models", ProgressLoadingModels, 0, 0);
             ct.ThrowIfCancellationRequested();
 
-            var modelsToLoad = new[] { "vae_encoder.onnx", "qwen2_encoder.onnx", "mobilei2v_unet.onnx", "turbo_vaed.onnx" };
+            var modelsToLoad = new[] { "vae_encoder.onnx", "mobilei2v_unet.onnx", "turbo_vaed.onnx" };
             foreach (var model in modelsToLoad)
             {
                 ct.ThrowIfCancellationRequested();
@@ -77,22 +79,14 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             ReportProgress(progress, "Encoding image", ProgressEncodingImage, 0, 0);
             ct.ThrowIfCancellationRequested();
 
-            var inputTensor = LoadAndPreprocessImage(request.ImagePath, VaeInputSize);
-            var latent = await RunVaeEncoderAsync(inputTensor, ct);
+            var inputTensor = LoadAndPreprocessImage(request.ImagePath);
+            var firstFrameLatent = await RunVaeEncoderAsync(inputTensor, ct);
 
             // ═══════════════════════════════════════════════════════════════
-            // Step 2 — Encode text prompt via Qwen2 encoder
-            // ═══════════════════════════════════════════════════════════════
-            ReportProgress(progress, "Encoding prompt", ProgressEncodingText, 0, 0);
-            ct.ThrowIfCancellationRequested();
-
-            var textEmbeddings = await EncodeTextPromptAsync(request.Prompt ?? "", ct);
-
-            // ═══════════════════════════════════════════════════════════════
-            // Steps 3 & 4 — UNet 2-step denoising diffusion
+            // Steps 2 & 3 — MobileI2V distilled FlowEuler denoising
             // ═══════════════════════════════════════════════════════════════
             var denoisedLatents = await RunUnetDenoisingAsync(
-                latent, textEmbeddings, request.DiffusionSteps, progress, ct);
+                firstFrameLatent, progress, ct);
 
             // ═══════════════════════════════════════════════════════════════
             // Step 5 — Turbo-VAED decode (all 17 frames in a single call)
@@ -131,7 +125,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         finally
         {
             // Free model memory — unload in reverse dependency order
-            foreach (var model in new[] { "turbo_vaed.onnx", "mobilei2v_unet.onnx", "qwen2_encoder.onnx", "vae_encoder.onnx" })
+            foreach (var model in new[] { "turbo_vaed.onnx", "mobilei2v_unet.onnx", "vae_encoder.onnx" })
             {
                 try { await _modelManager.UnloadModelAsync(model); }
                 catch { /* best-effort cleanup */ }
@@ -148,58 +142,35 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     /// maintaining aspect ratio, centre-crops, and normalises pixels to [-1, 1].
     /// </summary>
     /// <returns>Float array in CHW layout: [1, 3, targetSize, targetSize].</returns>
-    private static float[] LoadAndPreprocessImage(string imagePath, int targetSize)
+    private static float[] LoadAndPreprocessImage(string imagePath)
     {
         using var input = File.OpenRead(imagePath);
         using var bitmap = SKBitmap.Decode(input);
-
         if (bitmap == null)
             throw new InvalidDataException("Failed to decode input image.");
 
-        // Resize — fit within targetSize while preserving aspect ratio
-        float scale = Math.Max((float)targetSize / bitmap.Width, (float)targetSize / bitmap.Height);
-        int resizedW = (int)(bitmap.Width * scale);
-        int resizedH = (int)(bitmap.Height * scale);
-
-        // Resize to a known pixel format (Rgba8888) for reliable byte-level access
         using var resized = bitmap.Resize(
-            new SKImageInfo(resizedW, resizedH, SKColorType.Rgba8888, SKAlphaType.Unpremul),
+            new SKImageInfo(VaeInputWidth, VaeInputHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul),
             new SKSamplingOptions(SKFilterMode.Linear));
         if (resized == null)
-            throw new InvalidOperationException("Failed to resize image.");
+            throw new InvalidOperationException("Failed to resize image for MobileI2V.");
 
-        // Get raw pixel bytes — avoids per-pixel P/Invoke marshaling issues
-        int bpp = resized.BytesPerPixel;
-        int rowBytes = resized.RowBytes;
-        int totalBytes = rowBytes * resized.Height;
-        IntPtr pixelsPtr = resized.GetPixels();
-        byte[] pixelBytes = new byte[totalBytes];
-        System.Runtime.InteropServices.Marshal.Copy(pixelsPtr, pixelBytes, 0, totalBytes);
-
-        // Centre-crop and normalise [0, 255] → [-1, 1] in CHW layout in one pass
-        int cropX = Math.Max(0, (resized.Width - targetSize) / 2);
-        int cropY = Math.Max(0, (resized.Height - targetSize) / 2);
-        var result = new float[1 * 3 * targetSize * targetSize];
-        int area = targetSize * targetSize;
-        int idx = 0;
-
-        for (int y = 0; y < targetSize; y++)
+        int plane = VaeInputWidth * VaeInputHeight;
+        var result = new float[3 * plane];
+        var pixels = new byte[resized.RowBytes * resized.Height];
+        System.Runtime.InteropServices.Marshal.Copy(resized.GetPixels(), pixels, 0, pixels.Length);
+        for (int y = 0; y < VaeInputHeight; y++)
         {
-            int rowStart = (cropY + y) * rowBytes;
-            for (int x = 0; x < targetSize; x++)
+            int row = y * resized.RowBytes;
+            for (int x = 0; x < VaeInputWidth; x++)
             {
-                int offset = rowStart + (cropX + x) * bpp;
-                byte r = pixelBytes[offset];
-                byte g = pixelBytes[offset + 1];
-                byte b = pixelBytes[offset + 2];
-
-                result[idx]            = (r / 255f) * 2f - 1f;
-                result[idx +     area] = (g / 255f) * 2f - 1f;
-                result[idx + 2 * area] = (b / 255f) * 2f - 1f;
-                idx++;
+                int pixel = y * VaeInputWidth + x;
+                int offset = row + x * resized.BytesPerPixel;
+                result[pixel] = pixels[offset] / 127.5f - 1f;
+                result[plane + pixel] = pixels[offset + 1] / 127.5f - 1f;
+                result[2 * plane + pixel] = pixels[offset + 2] / 127.5f - 1f;
             }
         }
-
         return result;
     }
 
@@ -216,64 +187,22 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         {
             if (!_modelManager.TryGetSession("vae_encoder.onnx", out var session))
                 throw new InvalidOperationException("VAE encoder model not loaded.");
-            // Diagnostic: log input metadata to verify expected element types
-            try
-            {
-                Console.Error.WriteLine("VAE session input metadata:");
-                foreach (var kv in session.InputMetadata)
-                    Console.Error.WriteLine($"  {kv.Key}: {kv.Value.ElementType} dims=[{string.Join(',', kv.Value.Dimensions)}]");
-            }
-            catch { /* best-effort logging */ }
-
-            var inputs = new[] { CreateNamedValueForFloatData(session, "pixel_values", preprocessedImage, new[] { 1, 3, VaeInputSize, VaeInputSize }) };
-            using var results = session.Run(inputs, new[] { "latent" });
-            return ReadFloat16Output(results[0]);
-        }, ct);
-    }
-
-    // ──────────────────────────────────────────────────────────────────────
-    //  Qwen2 Text Encoder — prompt string → text embeddings
-    // ──────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Tokenises the prompt and runs the Qwen2 encoder ONNX model.
-    /// Returns embeddings: [1, sequence_len, 1024].
-    /// For an empty prompt, returns zeroed [1, 1, 1024].
-    /// </summary>
-    private async Task<float[]> EncodeTextPromptAsync(string prompt, CancellationToken ct)
-    {
-        return await Task.Run(() =>
-        {
-            if (string.IsNullOrWhiteSpace(prompt))
-            {
-                return new float[1 * 1 * 896];
-            }
-
-            if (!_modelManager.TryGetSession("qwen2_encoder.onnx", out var session))
-                throw new InvalidOperationException("Qwen2 encoder model not loaded.");
-
-            const int maxSeqLen = 77;
-            var textBytes = System.Text.Encoding.UTF8.GetBytes(prompt);
-            var tokens = new long[maxSeqLen];
-            Array.Fill(tokens, 0L); // pad token
-            for (int i = 0; i < Math.Min(textBytes.Length, maxSeqLen - 2); i++)
-                tokens[i + 1] = textBytes[i];
-            tokens[0] = 1; // <|begin_of_text|>
-            tokens[Math.Min(textBytes.Length + 1, maxSeqLen - 1)] = 2; // <|end_of_text|>
-
-            var mask = new long[maxSeqLen];
-            Array.Fill(mask, 1L);
-
             var inputs = new[]
             {
-                CreateInt64NamedValue("input_ids", tokens, new[] { 1, maxSeqLen }),
-                CreateInt64NamedValue("attention_mask", mask, new[] { 1, maxSeqLen })
+                CreateNamedValueForFloatData(session, "latents", preprocessedImage,
+                    new[] { 1, 3, 1, VaeInputHeight, VaeInputWidth })
             };
-
-            using var results = session.Run(inputs, new[] { "last_hidden_state" });
-            return ReadFloat16Output(results[0]);
+            using var results = session.Run(inputs, new[] { "sample0" });
+            var latent = ReadFloat16Output(results[0]);
+            int expected = UnetLatentChannels * LatentH * LatentW;
+            if (latent.Length != expected)
+                throw new InvalidDataException($"VAE encoder returned {latent.Length} values; expected {expected}.");
+            return latent;
         }, ct);
     }
+
+    // Text prompting is not supported by the released hybrid MobileI2V
+    // checkpoint: its transformer blocks do not consume caption embeddings.
 
     // ──────────────────────────────────────────────────────────────────────
     //  UNet 2-Step Denoising — latent + text → denoised 17-frame latent
@@ -285,91 +214,72 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     /// After denoising, expands the single latent into 17-frame output.
     /// </summary>
     private async Task<float[]> RunUnetDenoisingAsync(
-        float[] latent, float[] textEmbeddings, int steps,
+        float[] firstFrameLatent,
         IProgress<GenerationProgress>? progress, CancellationToken ct)
     {
         return await Task.Run(() =>
         {
-            const int numSteps = 2;
-            int actualSteps = Math.Min(steps, numSteps);
-
             if (!_modelManager.TryGetSession("mobilei2v_unet.onnx", out var session))
-                throw new InvalidOperationException("UNet model not loaded.");
+                throw new InvalidOperationException("MobileI2V transformer model not loaded.");
 
-            int singleFrameSize = LatentH * LatentW; // 64*64 = 4096
-            int vaeChannels = latent.Length / singleFrameSize;
+            int plane = LatentH * LatentW;
+            int frameSize = UnetLatentChannels * plane;
+            int latentSize = frameSize * LatentFrames;
+            if (firstFrameLatent.Length != frameSize)
+                throw new InvalidDataException($"VAE latent size mismatch: {firstFrameLatent.Length} != {frameSize}.");
 
-            // Tile VAE channels to 128, repeat for 17 frames
-            var tiledFrame = new float[UnetLatentChannels * LatentH * LatentW];
-            for (int c = 0; c < UnetLatentChannels; c++)
+            // Start with Gaussian noise and pin the encoded source image as frame 0.
+            var current = new float[latentSize];
+            for (int i = 0; i < current.Length; i += 2)
             {
-                int srcChan = c % vaeChannels;
-                Array.Copy(latent, srcChan * singleFrameSize, tiledFrame, c * singleFrameSize, singleFrameSize);
+                double u1 = Math.Max(Random.Shared.NextDouble(), 1e-12);
+                double u2 = Random.Shared.NextDouble();
+                double radius = Math.Sqrt(-2.0 * Math.Log(u1));
+                current[i] = (float)(radius * Math.Cos(2.0 * Math.PI * u2));
+                if (i + 1 < current.Length)
+                    current[i + 1] = (float)(radius * Math.Sin(2.0 * Math.PI * u2));
             }
+            for (int channel = 0; channel < UnetLatentChannels; channel++)
+                Array.Copy(firstFrameLatent, channel * plane, current, channel * LatentFrames * plane, plane);
 
-            int frameLatentSize = UnetLatentChannels * LatentH * LatentW;
-            var unetInput = new float[OutputFrames * frameLatentSize];
-            for (int f = 0; f < OutputFrames; f++)
-            {
-                Array.Copy(tiledFrame, 0, unetInput, f * frameLatentSize, frameLatentSize);
-            }
+            // One mask value per latent token: only the first latent frame is fixed.
+            var condMask = new float[LatentFrames * plane];
+            Array.Fill(condMask, 1f, 0, plane);
+            float[] timesteps = { 1000f, 760f };
+            float[] sigmas = { 1f, 0.76f, 0f };
 
-            // Distilled timesteps for MobileI2V 2-step
-            int[] timesteps = { 999, 499 };
-            float[] alphas = { 0.0001f, 0.5f };
-            float[] sigmas = { 0.9999f, 0.5f };
-
-            var currentLatent = (float[])unetInput.Clone();
-
-            for (int step = 0; step < actualSteps; step++)
+            for (int step = 0; step < timesteps.Length; step++)
             {
                 ct.ThrowIfCancellationRequested();
-
-                double stepFraction = (double)(step + 1) / actualSteps;
-                double overall = ProgressDiffusionStart +
-                                 stepFraction * (ProgressDiffusionEnd - ProgressDiffusionStart);
-
-                ReportProgress(progress, $"Denoising ({step + 1}/{actualSteps})",
-                    overall, step, actualSteps);
-
-                // Diagnostic: log UNet session input metadata
-                try
-                {
-                    Console.Error.WriteLine($"UNet session input metadata (step {step}):");
-                    foreach (var kv in session.InputMetadata)
-                        Console.Error.WriteLine($"  {kv.Key}: {kv.Value.ElementType} dims=[{string.Join(',', kv.Value.Dimensions)}]");
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine($"Failed to read UNet input metadata: {ex.GetType().Name}: {ex.Message}");
-                }
+                ReportProgress(progress, $"Denoising ({step + 1}/2)",
+                    ProgressDiffusionStart + (step + 1) / 2.0 * (ProgressDiffusionEnd - ProgressDiffusionStart),
+                    step + 1, 2);
 
                 var inputs = new[]
                 {
-                    CreateNamedValueForFloatData(session, "latent", currentLatent,
-                        new[] { 1, UnetLatentChannels, OutputFrames, LatentH, LatentW }),
-                    CreateInt64NamedValue("timestep", new long[] { timesteps[step] }, new[] { 1 })
+                    CreateNamedValueForFloatData(session, "latent", current,
+                        new[] { 1, UnetLatentChannels, LatentFrames, LatentH, LatentW }),
+                    CreateNamedValueForFloatData(session, "timestep", new[] { timesteps[step] }, new[] { 1 }),
+                    CreateNamedValueForFloatData(session, "cond_mask", condMask,
+                        new[] { 1, LatentFrames * plane }),
+                    CreateNamedValueForFloatData(session, "flow_score", new[] { 2f }, new[] { 1 })
                 };
 
-                // Diagnostic logging: input tensor types and shapes
-                Console.Error.WriteLine($"UNet Run {step + 1} inputs:");
-                foreach (var input in inputs)
-                {
-                Console.Error.WriteLine($"  {input.Name}: {input.ValueType}");
-                }
+                using var outputs = session.Run(inputs, new[] { "denoised_latent" });
+                var prediction = ReadFloat16Output(outputs[0]);
+                if (prediction.Length != latentSize)
+                    throw new InvalidDataException($"Transformer returned {prediction.Length} values; expected {latentSize}.");
 
-                using var results = session.Run(inputs, new[] { "denoised_latent" });
-                var noisePred = ReadFloat16Output(results[0]);
-
-                // Apply DDIM denoising step
-                int latentSize = currentLatent.Length;
+                float delta = sigmas[step + 1] - sigmas[step];
                 for (int i = 0; i < latentSize; i++)
-                {
-                    currentLatent[i] = (currentLatent[i] - sigmas[step] * noisePred[i]) / alphas[step];
-                }
-            }
+                    current[i] += prediction[i] * delta;
 
-            return currentLatent;
+                // Preserve the source frame after every Euler update.
+                for (int channel = 0; channel < UnetLatentChannels; channel++)
+                    Array.Copy(firstFrameLatent, channel * plane, current,
+                        channel * LatentFrames * plane, plane);
+            }
+            return current;
         }, ct);
     }
 
@@ -389,45 +299,32 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         return await Task.Run(() =>
         {
             if (!_modelManager.TryGetSession("turbo_vaed.onnx", out var session))
-                throw new InvalidOperationException("Turbo-VAED model not loaded.");
-
+                throw new InvalidOperationException("Turbo-VAED decoder model not loaded.");
             ct.ThrowIfCancellationRequested();
 
-            ReportProgress(progress, "Decoding video", ProgressDecodingStart, 0, OutputFrames);
-
-            var inputs = new[] { CreateNamedValueForFloatData(session, "latent", latentFrames,
-                new[] { 1, UnetLatentChannels, OutputFrames, LatentH, LatentW }) };
-            // Diagnostic: log Turbo-VAED session input metadata
-            try
+            var inputs = new[]
             {
-                Console.Error.WriteLine("Turbo-VAED session input metadata:");
-                foreach (var kv in session.InputMetadata)
-                    Console.Error.WriteLine($"  {kv.Key}: {kv.Value.ElementType} dims=[{string.Join(',', kv.Value.Dimensions)}]");
-            }
-            catch { }
-
-
-            // Diagnostic logging: input tensor types and shapes
-            Console.Error.WriteLine($"Turbo-VAED decode inputs:");
-            foreach (var input in inputs)
-            {
-                Console.Error.WriteLine($"  {input.Name}: {input.ValueType}");
-            }
-
+                CreateNamedValueForFloatData(session, "latent", latentFrames,
+                    new[] { 1, UnetLatentChannels, LatentFrames, LatentH, LatentW })
+            };
             using var results = session.Run(inputs, new[] { "frames" });
-
-            var outputArray = ReadFloat16Output(results[0]);
+            var output = ReadFloat16Output(results[0]);
+            int plane = VaeOutputW * VaeOutputH;
+            int expected = 3 * OutputFrames * plane;
+            if (output.Length != expected)
+                throw new InvalidDataException($"Decoder returned {output.Length} values; expected {expected}.");
 
             var frames = new float[OutputFrames][];
-            int frameSize = 3 * VaeOutputW * VaeOutputH;
-            for (int i = 0; i < OutputFrames; i++)
+            for (int frame = 0; frame < OutputFrames; frame++)
             {
-                frames[i] = new float[frameSize];
-                Array.Copy(outputArray, i * frameSize, frames[i], 0, frameSize);
+                frames[frame] = new float[3 * plane];
+                for (int channel = 0; channel < 3; channel++)
+                    Array.Copy(output, (channel * OutputFrames + frame) * plane,
+                        frames[frame], channel * plane, plane);
+                ReportProgress(progress, "Decoding video",
+                    ProgressDecodingStart + (frame + 1) / (double)OutputFrames *
+                    (ProgressDecodingEnd - ProgressDecodingStart), frame + 1, OutputFrames);
             }
-
-            ReportProgress(progress, "Decoding video", ProgressDecodingEnd, OutputFrames, OutputFrames);
-
             return frames;
         }, ct);
     }
@@ -442,22 +339,23 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     /// </summary>
     private static byte[] ConvertFloatsToRgba(float[] rgbFrame, int width, int height)
     {
+        int sourcePlane = VaeOutputW * VaeOutputH;
+        if (rgbFrame.Length != 3 * sourcePlane || width != 1280 || height != 720)
+            throw new InvalidDataException("Unexpected decoded frame dimensions.");
         int pixelCount = width * height;
         var result = new byte[pixelCount * 4];
-
-        for (int i = 0; i < pixelCount; i++)
+        for (int y = 0; y < height; y++)
         {
-            // Denormalise: [-1, 1] → [0, 255]
-            byte r = (byte)Math.Clamp((rgbFrame[i] + 1f) * 127.5f, 0, 255);
-            byte g = (byte)Math.Clamp((rgbFrame[i + pixelCount] + 1f) * 127.5f, 0, 255);
-            byte b = (byte)Math.Clamp((rgbFrame[i + 2 * pixelCount] + 1f) * 127.5f, 0, 255);
-
-            result[i * 4]     = r;
-            result[i * 4 + 1] = g;
-            result[i * 4 + 2] = b;
-            result[i * 4 + 3] = 255; // fully opaque alpha
+            for (int x = 0; x < width; x++)
+            {
+                int pixel = y * width + x;
+                int source = y * VaeOutputW + x;
+                result[pixel * 4] = (byte)Math.Clamp((rgbFrame[source] + 1f) * 127.5f, 0, 255);
+                result[pixel * 4 + 1] = (byte)Math.Clamp((rgbFrame[sourcePlane + source] + 1f) * 127.5f, 0, 255);
+                result[pixel * 4 + 2] = (byte)Math.Clamp((rgbFrame[2 * sourcePlane + source] + 1f) * 127.5f, 0, 255);
+                result[pixel * 4 + 3] = 255;
+            }
         }
-
         return result;
     }
 
