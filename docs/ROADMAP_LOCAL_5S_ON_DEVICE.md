@@ -158,3 +158,15 @@ Verified by inspecting the Android app, converter scripts, checked-in manifest, 
 - Added `scripts/audit_onnx_models.py`: inspects ONNX Runtime input/output names, tensor types, shapes, provider list, file size, and SHA-256, one model session at a time. It also reports whether the denoiser graph exposes a caption-like input.
 - Added `.github/workflows/audit-onnx-models.yml`: downloads the currently published three-model Android release and stores the graph audit JSON as a GitHub Actions artifact.
 - This workflow has been committed on the isolated planning branch. It has not yet produced an audit artifact; graph metadata is therefore still unknown.
+
+## Device-side graph capture added
+
+The Android model manager now writes the exact ONNX Runtime input/output names, element types, and dimensions to separate files under the app's persistent output directory whenever each model is loaded:
+
+- `output/onnx-audit-vae_encoder.json`
+- `output/onnx-audit-mobilei2v_unet.json`
+- `output/onnx-audit-turbo_vaed.json`
+
+This is diagnostic-only and best-effort: if writing a report fails, model loading continues. It does not modify, delete, or redownload model files.
+
+The first GitHub Actions audit is running against the published release assets. Its result is pending; no graph metadata or compatibility conclusion is claimed until that job completes.
