@@ -35,9 +35,14 @@ Keep MobileI2V as the first candidate because it is specifically designed for mo
 5. The current encoder receives all decoded frames in memory. For multi-minute output, this must become bounded-memory streaming/chunked encoding.
 6. Test NNAPI provider compatibility and CPU fallback on the actual device; successful provider registration is not proof that all model operators run on NNAPI.
 
-## Five-minute project target
+## Two separate five-minute requirements
 
-The product target is an editable project with a maximum timeline duration of 300 seconds. It is not one five-minute diffusion inference.
+These are independent limits and must never be conflated:
+
+1. **Generation wall-clock target:** a single generation request should finish within 300 seconds (5 minutes), measured from model preparation through MP4 encoding. The app now applies a five-minute cancellation deadline and shows elapsed time. This is a guardrail, not proof that the target phone will always finish before the deadline; native ONNX calls may only observe cancellation at operation boundaries. Benchmarking on the actual Condor phone is required.
+2. **Final video duration:** retain a separate editable-project limit of up to 300 seconds (5 minutes). The project may combine short generated clips with imported video/images. This is not one five-minute diffusion inference.
+
+The product target is an editable project with a maximum timeline duration of 300 seconds.
 
 - Current model output: 17 frames at 17 FPS, approximately one second per inference.
 - A five-minute timeline made only from one-second generated shots would need about 300 shots. This is too much repeated inference to promise on the target phone.
@@ -46,6 +51,13 @@ The product target is an editable project with a maximum timeline duration of 30
 - Export must read and encode one segment at a time; never hold the entire five-minute video in RAM.
 - The app must show estimated storage before export and stop safely if free space is insufficient.
 - The five-minute cap is a project/editor limit, not a claim that the current model can generate five minutes.
+
+## Internet-assisted mode: realistic limits
+
+- The current app uses the internet to download model files; inference then runs locally from those files.
+- A faster cloud mode would require a real remote GPU inference service. Merely streaming model weights over the user's mobile data does not move the compute off the phone or make inference faster.
+- Do not promise a free, unlimited cloud GPU. Any remote mode must disclose data usage, provider limits, privacy handling and whether the endpoint is genuinely available. Never upload a user's photo without an explicit action and clear notice.
+- Recommended architecture: local mode remains private/offline after model download; an optional remote-provider adapter can be added only after a concrete, tested endpoint is selected.
 
 ## Next implementation gates
 
@@ -58,6 +70,7 @@ The product target is an editable project with a maximum timeline duration of 30
 ## Work completed in the current branch
 
 - Home screen simplified with Arabic right-to-left labels and clear image/prompt/model/generate flow.
+- Generation screen localized; elapsed time is displayed and each request has a five-minute cancellation deadline. This enforces a maximum wait, but does not prove the model will finish successfully before it.
 - Added `VideoProject` and `VideoShot` data models with a strict 300-second cap and unit tests.
 - Image preview visibility now follows actual image selection state.
 - The app no longer marks models ready through a hardcoded success value.
