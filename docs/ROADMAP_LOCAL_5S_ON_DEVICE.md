@@ -179,3 +179,20 @@ The official upstream MobileI2V implementation was inspected directly. Although 
 The current model is single-image only. A researched LiteRT candidate supports at most two references but its reported five-second/two-reference runtime is measured on a Galaxy S26, not this Helio G36 device. SkyReels V3 supports up to four references but uses a 14B checkpoint and is unsuitable for this phone. No candidate has yet been verified for 4–5 references, true text conditioning, five seconds, and this hardware together.
 
 A lightweight finishing-effects stage (color grading, restrained glow/vignette, camera framing) is feasible as CPU post-processing, but it must be labelled as finishing effects, not AI-generated semantic content. The existing 15-minute timeout is only a hard cancellation limit; target-device completion time remains unmeasured.
+
+
+## Project-owned prompt director prototype (2026-12-24)
+
+Added `Services/PromptDirector.cs`, a deterministic, offline C# rules engine with no downloaded language model. It normalizes prompt text and extracts recognized motion cues (including multiple cues), camera framing, lighting, finishing-effect requests, and a bounded requested duration (1–5 seconds). The generation flow writes a `.prompt.json` sidecar beside the generated MP4 so the interpretation can be inspected. The prompt field is exposed with an explicit experimental notice.
+
+Important boundary: this prototype is a local intent parser, not a neural semantic-understanding model. It does not yet condition the current denoiser, because the audited ONNX graph has no caption/text input. The current model still produces its native ~1-second clip; the 5-second target is not implemented by this parser.
+
+## Actual released ONNX graph audit
+
+The release assets were downloaded successfully and opened with ONNX Runtime. Actual graph metadata confirms:
+- `vae_encoder.onnx`: input `pixel_values [batch,3,height,width]`, output `latent`.
+- `mobilei2v_unet.onnx`: fixed latent input `[batch,128,3,23,40]`; other inputs are only `timestep`, `cond_mask`, and `flow_score`. There is no caption/text/prompt embedding input.
+- `turbo_vaed.onnx`: accepts a dynamic `num_frames` axis for latent input, but that alone does not establish that the denoiser/checkpoint was trained for longer temporal sequences.
+- `qwen2_encoder.onnx` is absent from the release bundle.
+
+The first audit run failed only because the script treated the absent optional Qwen file as a fatal missing file; the graph inspection itself succeeded. The audit script was corrected so only the three required runtime models are mandatory and Qwen remains explicitly optional. A fresh audit run is queued after that fix.
