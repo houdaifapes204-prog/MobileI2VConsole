@@ -33,3 +33,25 @@ The explored MiniMax H3/FastH3 LiteRT package is not a suitable default on-devic
 - Prefer a genuinely smaller prompt-conditioned checkpoint with a matching encoder and a reproducible export path.
 - If no model passes the device budget, separate the backend interface from the UI so a future compatible backend can be added without rewriting the app; do not claim local prompt generation is available.
 - Run model-shape validation, ONNX/LiteRT runtime smoke tests, APK build, and real-device testing before release.
+
+
+## Candidate review and selected direction (2026-12-24)
+
+| Candidate | Image + prompt | Resolution evidence | Device fit |
+|---|---|---|---|
+| MobileI2V 270M | The fork's active checkpoint/export does not consume text embeddings | Official project demonstrates 1280x720x17 | Best local 720p foundation; prompt requirement remains unmet |
+| MiniMax H3 / FastH3 LiteRT | Yes | Published phone benchmark is 256x256; about 460 seconds for a 5-second clip on Galaxy S26 | Reject for Condor NOVA 60i; denoiser + VAE package is about 14.84 GB |
+| Neo_Dragon LiteRT | Search result documents text-to-video, not verified image-conditioned video | 320x512, 9 frames | Reject as an image-to-video replacement |
+| Kandinsky 5 Lite | Video family supports text/video tasks, but Lite checkpoint is 2B parameters and reported pipeline memory is desktop-class | Not a practical 6 GB Android target | Reject for local Condor execution |
+
+### Engineering decision
+
+1. Keep MobileI2V as the local 720p image-to-video engine. Do not add a fake prompt-conditioning path.
+2. Do not bundle H3, Kandinsky, or another multi-gigabyte model into the Android app.
+3. Separate the generation UI from model-specific inference behind a backend capability contract. A backend must declare whether it truly supports image + prompt, its native output resolution, frame count, and execution location.
+4. The phone-local backend may advertise image-only 720p. A prompt-capable backend may be enabled only after its real model endpoint/checkpoint is available and validated; if remote, it must disclose network use and any service cost before generation.
+5. A prompt-capable local backend is not accepted until it passes same-image/same-seed prompt A/B testing and an actual Condor NOVA 60i memory/thermal/time test.
+
+### Important limit
+
+No candidate found in this review simultaneously demonstrates all three required properties: genuine image+prompt conditioning, native 720p output, and practical execution on a Helio G36 / 6 GB Android phone. The app must not claim that combination is already solved.
