@@ -206,10 +206,13 @@ def convert_turbo_vaed(
         decoder_keys = state_dict
 
     missing, unexpected = decoder.load_state_dict(decoder_keys, strict=False)
-    if missing:
-        logger.warning("Missing keys (%d): %s", len(missing), missing[:8])
-    if unexpected:
-        logger.info("Unexpected keys (expected — encoder/non-decoder): %d", len(unexpected))
+    if missing or unexpected:
+        raise RuntimeError(
+            "Turbo-VAED checkpoint/decoder mismatch; refusing to export a partially "
+            f"initialized decoder. Missing keys ({len(missing)}): {missing[:12]}; "
+            f"unexpected keys ({len(unexpected)}): {unexpected[:12]}"
+        )
+    logger.info("Turbo-VAED decoder checkpoint loaded with an exact key match.")
 
     decoder.to(device, dtype=torch_dtype)
     decoder.eval()
