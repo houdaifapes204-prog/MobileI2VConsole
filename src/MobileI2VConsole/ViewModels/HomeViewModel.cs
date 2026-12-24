@@ -12,6 +12,7 @@ public partial class HomeViewModel : ObservableObject
 {
     private readonly IMediaPickerService _mediaPicker;
     private readonly IModelManager _modelManager;
+    private readonly IInferenceOrchestrator _inference;
 
     [ObservableProperty] private string? selectedImagePath;
     [ObservableProperty] private string? promptText;
@@ -20,6 +21,11 @@ public partial class HomeViewModel : ObservableObject
     [ObservableProperty] private bool isDownloading;
     [ObservableProperty] private double downloadProgress;
     [ObservableProperty] private string downloadStatusText = "ملفات النموذج تحتاج إلى التحميل";
+
+    public bool IsPromptSupported => _inference.Capabilities.SupportsTextPrompt;
+    public string PromptCapabilityText => IsPromptSupported
+        ? "وصف الحركة (مدعوم)"
+        : "وصف الحركة (غير مدعوم في النموذج المحلي الحالي)";
 
     public ObservableCollection<PromptTemplate> PromptTemplates { get; } = new();
     public bool IsDownloadNeeded => !IsModelDownloaded;
@@ -50,10 +56,11 @@ public partial class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(CanGenerate));
     }
 
-    public HomeViewModel(IMediaPickerService mediaPicker, IFileService fileService, IModelManager modelManager)
+    public HomeViewModel(IMediaPickerService mediaPicker, IFileService fileService, IModelManager modelManager, IInferenceOrchestrator inference)
     {
         _mediaPicker = mediaPicker;
         _modelManager = modelManager;
+        _inference = inference;
         LoadPromptTemplates();
         _ = CheckAndExtractModelsAsync();
     }
