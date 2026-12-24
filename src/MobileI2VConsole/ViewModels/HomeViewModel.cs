@@ -61,22 +61,24 @@ public partial class HomeViewModel : ObservableObject
         _mediaPicker = mediaPicker;
         _modelManager = modelManager;
         _inference = inference;
-        LoadPromptTemplates();
+        _ = LoadPromptTemplatesAsync();
         _ = CheckAndExtractModelsAsync();
     }
 
-    private void LoadPromptTemplates()
+    private async Task LoadPromptTemplatesAsync()
     {
         try
         {
-            using var stream = FileSystem.OpenAppPackageFileAsync("PromptTemplates.json").GetAwaiter().GetResult();
+            await using var stream = await FileSystem.OpenAppPackageFileAsync("PromptTemplates.json");
             using var reader = new StreamReader(stream);
-            var templates = JsonSerializer.Deserialize<List<PromptTemplate>>(reader.ReadToEnd());
+            var json = await reader.ReadToEndAsync();
+            var templates = JsonSerializer.Deserialize<List<PromptTemplate>>(json);
             if (templates != null)
                 foreach (var template in templates) PromptTemplates.Add(template);
         }
         catch
         {
+            // Keep startup independent from optional template assets.
             PromptTemplates.Add(new PromptTemplate { Name = "حركة هادئة", Prompt = "gentle motion, smooth and subtle movement", Icon = "🌊" });
             PromptTemplates.Add(new PromptTemplate { Name = "كاميرا سينمائية", Prompt = "cinematic panning shot, slow camera movement", Icon = "🎬" });
         }
