@@ -5,6 +5,7 @@
              x:Class="MobileI2VConsole.Views.HomePage"
              x:DataType="vm:HomeViewModel"
              Title="MobileI2V"
+             FlowDirection="RightToLeft"
              BackgroundColor="{StaticResource PageBackgroundColor}">
     <ScrollView>
         <VerticalStackLayout Spacing="14" Padding="18">
