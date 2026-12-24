@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Syntax-check architecture and tokenizer
-        run: python -m py_compile research/legacy_video_core/model.py research/legacy_video_core/tokenizer.py
+        run: python -m py_compile research/legacy_video_core/model.py research/legacy_video_core/tokenizer.py research/legacy_video_core/train.py research/legacy_video_core/train_tokenizer.py
       - name: Test multilingual tokenizer
         working-directory: research/legacy_video_core
         run: python -m unittest -v test_tokenizer.py
