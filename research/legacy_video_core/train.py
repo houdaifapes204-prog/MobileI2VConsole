@@ -134,9 +134,10 @@ def main():
             optimizer.zero_grad(set_to_none=True)
 
             if args.stage == "autoencoder":
-                reconstruction, _, logvar = model.autoencoder(video)
+                mean, logvar = model.autoencoder.encode(video, sample=False)
+                reconstruction = model.autoencoder.decode(mean)
                 reconstruction_loss = F.l1_loss(reconstruction, video)
-                kl_loss = -0.5 * (1.0 + logvar - logvar.square().exp() - logvar).mean()
+                kl_loss = -0.5 * (1.0 + logvar - mean.square() - logvar.exp()).mean()
                 loss = reconstruction_loss + 1e-5 * kl_loss
             else:
                 with torch.no_grad():
