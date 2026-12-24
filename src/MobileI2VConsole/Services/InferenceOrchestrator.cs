@@ -74,12 +74,12 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             // ═══════════════════════════════════════════════════════════════
             // Step 0 — Load all required models
             // ═══════════════════════════════════════════════════════════════
-            ReportProgress(progress, "Loading models", ProgressLoadingModels, 0, 0);
+            ReportProgress(progress, "تحميل النماذج", ProgressLoadingModels, 0, 0);
             ct.ThrowIfCancellationRequested();
 
             // Load and unload one network at a time. Keeping the encoder,
             // denoiser and decoder resident together can exceed RAM on 6 GB phones.
-            ReportProgress(progress, "Encoding image", ProgressEncodingImage, 0, 0);
+            ReportProgress(progress, "تجهيز الصورة", ProgressEncodingImage, 0, 0);
             ct.ThrowIfCancellationRequested();
 
             await EnsureModelLoadedAsync("vae_encoder.onnx", ct);
@@ -94,7 +94,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
                 await _modelManager.UnloadModelAsync("vae_encoder.onnx");
             }
 
-            ReportProgress(progress, "Generating motion", ProgressDiffusionStart, 0, 0);
+            ReportProgress(progress, "إنشاء الحركة", ProgressDiffusionStart, 0, 0);
             ct.ThrowIfCancellationRequested();
 
             await EnsureModelLoadedAsync("mobilei2v_unet.onnx", ct);
@@ -108,7 +108,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
                 await _modelManager.UnloadModelAsync("mobilei2v_unet.onnx");
             }
 
-            ReportProgress(progress, "Decoding video", ProgressDecodingStart, 0, OutputFrames);
+            ReportProgress(progress, "تركيب إطارات الفيديو", ProgressDecodingStart, 0, OutputFrames);
             ct.ThrowIfCancellationRequested();
 
             await EnsureModelLoadedAsync("turbo_vaed.onnx", ct);
@@ -121,8 +121,8 @@ public class InferenceOrchestrator : IInferenceOrchestrator
                 await _modelManager.UnloadModelAsync("turbo_vaed.onnx");
             }
 
-            ReportProgress(progress, "Saving output", ProgressSavingStart, OutputFrames, OutputFrames);
-            ReportProgress(progress, "Complete", ProgressComplete, OutputFrames, OutputFrames);
+            ReportProgress(progress, "حفظ الفيديو", ProgressSavingStart, OutputFrames, OutputFrames);
+            ReportProgress(progress, "اكتمل التوليد", ProgressComplete, OutputFrames, OutputFrames);
             return result;
         }
         catch (OnnxRuntimeException ex)
@@ -341,7 +341,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             for (int frame = 0; frame < OutputFrames; frame++)
             {
                 ct.ThrowIfCancellationRequested();
-                ReportProgress(progress, "Decoding video",
+                ReportProgress(progress, "تركيب إطارات الفيديو",
                     ProgressDecodingStart + (frame + 1) / (double)OutputFrames *
                     (ProgressDecodingEnd - ProgressDecodingStart), frame + 1, OutputFrames);
             }
