@@ -193,27 +193,43 @@ def convert_turbo_vaed(
     logger.info("Loading checkpoint ...")
     state_dict = torch.load(ckpt_path, map_location="cpu", weights_only=True)
 
-    # The full model state dict has keys like "decoder.conv_in.conv.weight".
-    # Our standalone decoder expects "conv_in.conv.weight".  Strip the prefix.
-    decoder_keys: Dict[str, torch.Tensor] = {}
-    for k, v in state_dict.items():
-        if k.startswith("decoder."):
-            decoder_keys[k[len("decoder."):]] = v
-
-    if not decoder_keys:
-        logger.warning(
-            "No keys with 'decoder.' prefix found — trying raw state dict"
-        )
-        decoder_keys = state_dict
-
-    missing, unexpected = decoder.load_state_dict(decoder_keys, strict=False)
-    if missing or unexpected:
+    # The published LTX checkpoint is a full pipeline state dict: it contains
+    # decoder tensors plus global latent statistics and encoder-side projection
+    # heads. The vendored standalone decoder intentionally has no modules for
+    # those six non-decoder entries. Select only the decoder's declared keys,
+    # while strictly validating that every required tensor exists and matches.
+    prefixed = {
+        k[len("decoder."):]: v
+        for k, v in state_dict.items()
+        if k.startswith("decoder.")
+    }
+    source = prefixed if prefixed else state_dict
+    expected = decoder.state_dict()
+    missing = sorted(set(expected) - set(source))
+    shape_mismatches = [
+        (k, tuple(source[k].shape), tuple(expected[k].shape))
+        for k in expected.keys() & source.keys()
+        if tuple(source[k].shape) != tuple(expected[k].shape)
+    ]
+    if missing or shape_mismatches:
         raise RuntimeError(
-            "Turbo-VAED checkpoint/decoder mismatch; refusing to export a partially "
+            "Turbo-VAED decoder checkpoint mismatch; refusing to export a partially "
             f"initialized decoder. Missing keys ({len(missing)}): {missing[:12]}; "
-            f"unexpected keys ({len(unexpected)}): {unexpected[:12]}"
+            f"shape mismatches ({len(shape_mismatches)}): {shape_mismatches[:12]}"
         )
-    logger.info("Turbo-VAED decoder checkpoint loaded with an exact key match.")
+
+    decoder_keys = {k: source[k] for k in expected}
+    ignored = sorted(set(source) - set(expected))
+    if ignored:
+        logger.info(
+            "Ignoring %d non-decoder checkpoint entries: %s",
+            len(ignored), ignored[:12],
+        )
+    decoder.load_state_dict(decoder_keys, strict=True)
+    logger.info(
+        "Turbo-VAED decoder loaded: all %d required tensors matched exactly.",
+        len(expected),
+    )
 
     decoder.to(device, dtype=torch_dtype)
     decoder.eval()
