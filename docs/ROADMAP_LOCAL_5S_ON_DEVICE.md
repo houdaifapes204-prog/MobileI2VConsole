@@ -170,3 +170,12 @@ The Android model manager now writes the exact ONNX Runtime input/output names, 
 This is diagnostic-only and best-effort: if writing a report fails, model loading continues. It does not modify, delete, or redownload model files.
 
 The first GitHub Actions audit is running against the published release assets. Its result is pending; no graph metadata or compatibility conclusion is claimed until that job completes.
+
+
+## Prompt and multi-reference audit (2026-12-24)
+
+The official upstream MobileI2V implementation was inspected directly. Although its config loads Qwen2-0.5B and declares 896-channel caption embeddings, the upstream `SanaBlock_cross.forward` and `SanaBlock_vanila.forward` do not consume the caption tensor: the cross-attention call is commented out. The current fork has the same behavior and exports an all-zero caption tensor. Therefore, adding a Qwen encoder alone cannot restore prompt guidance. A checkpoint with an active, trained text-conditioning path is required. See [PROMPT_MULTI_REFERENCE_FEASIBILITY.md](PROMPT_MULTI_REFERENCE_FEASIBILITY.md).
+
+The current model is single-image only. A researched LiteRT candidate supports at most two references but its reported five-second/two-reference runtime is measured on a Galaxy S26, not this Helio G36 device. SkyReels V3 supports up to four references but uses a 14B checkpoint and is unsuitable for this phone. No candidate has yet been verified for 4–5 references, true text conditioning, five seconds, and this hardware together.
+
+A lightweight finishing-effects stage (color grading, restrained glow/vignette, camera framing) is feasible as CPU post-processing, but it must be labelled as finishing effects, not AI-generated semantic content. The existing 15-minute timeout is only a hard cancellation limit; target-device completion time remains unmeasured.
