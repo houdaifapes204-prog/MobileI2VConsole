@@ -62,9 +62,20 @@ def download_checkpoint(cache_dir: str) -> str:
 # ---------------------------------------------------------------------------
 
 def create_model(device: torch.device, torch_dtype: torch.dtype) -> torch.nn.Module:
-    """Create the Mobiledit-300M model with flash attention (ONNX-compatible)."""
-    logger.info("Creating Mobiledit-300M model (attn_type='flash') ...")
-    model = mobiledit_300m_P1_D16(attn_type='flash')
+    """Create Mobiledit with the published 720p image-512 configuration."""
+    logger.info("Creating Mobiledit-300M with the official linear-attention configuration ...")
+    model = mobiledit_300m_P1_D16(
+        input_height=23,
+        input_width=40,
+        attn_type="linear",
+        ffn_type="glumbconv",
+        qk_norm=True,
+        caption_channels=896,
+        model_max_length=300,
+        y_norm=True,
+        y_norm_scale_factor=0.01,
+        use_pe=False,
+    )
     model = model.to(device=device, dtype=torch_dtype)
     logger.info(
         "Model created (%.2fM params)",
@@ -134,13 +145,17 @@ def load_checkpoint(
         "1" if skipped_pos_embed else "0",
     )
 
+    # A partially initialized denoiser can still export to ONNX and appear valid,
+    # but it will not represent the trained MobileI2V model. Fail closed.
     missing, unexpected = model.load_state_dict(filtered, strict=False)
-    if missing:
-        logger.warning("Missing keys (not in checkpoint): %s", missing)
-    if unexpected:
-        logger.warning("Unexpected keys (not in model): %s", unexpected)
+    if missing or unexpected:
+        raise RuntimeError(
+            "Checkpoint/model architecture mismatch; refusing to export an invalid "
+            f"denoiser. Missing keys ({len(missing)}): {missing[:12]}; "
+            f"unexpected keys ({len(unexpected)}): {unexpected[:12]}"
+        )
 
-    logger.info("Checkpoint loaded successfully.")
+    logger.info("Checkpoint loaded with an exact parameter-key match.")
 
 
 # ---------------------------------------------------------------------------
@@ -158,14 +173,12 @@ def export_to_onnx(
     wrapper = MobileditONNXWrapper(model).to(device=device, dtype=torch_dtype)
     wrapper.eval()
 
-    # Dummy inputs: batch=1 (mobile app uses fixed batch=1), 17 frames,
-    # 32x32 spatial, 128 latent channels.
-    # text_emb is accepted by the wrapper but unused by the transformer blocks
-    # (SanaBlock_cross forwards accept y as a parameter but ignore it).
-    # Batch=1 avoids OOM on 4 GB GPUs (the attention Q@K^T for batch=2 ×
-    # 17 frames × 1024 tokens × 8 heads requires ~18 GiB).
-    latent = torch.randn(1, 128, 17, 32, 32, device=device, dtype=torch_dtype)
-    text_emb = torch.randn(1, 300, 896, device=device, dtype=torch_dtype)
+    # MobileI2V's published 720p config uses a 128-channel latent at
+    # 23x40 spatial resolution. For 17 output frames, the video latent
+    # temporal dimension is 17 // 8 + 1 = 3.
+    # Qwen embeddings enter Mobiledit as [B, 1, sequence, channels].
+    latent = torch.randn(1, 128, 3, 23, 40, device=device, dtype=torch_dtype)
+    text_emb = torch.randn(1, 1, 300, 896, device=device, dtype=torch_dtype)
     timestep = torch.randint(0, 1000, (1,), device=device, dtype=torch.long)
 
     dummy_inputs = {
@@ -176,11 +189,9 @@ def export_to_onnx(
     input_names = ['latent', 'text_emb', 'timestep']
     output_names = ['denoised_latent']
 
-    # text_emb is included in dynamic_axes for forward compatibility
-    # even though the JIT tracer correctly prunes it from the ONNX graph.
     dynamic_axes = {
-        'latent': {0: 'batch', 3: 'height', 4: 'width'},
-        'text_emb': {0: 'batch', 1: 'text_tokens'},
+        'latent': {0: 'batch', 2: 'latent_frames', 3: 'height', 4: 'width'},
+        'text_emb': {0: 'batch', 2: 'text_tokens'},
         'timestep': {0: 'batch'},
         'denoised_latent': {0: 'batch', 3: 'height', 4: 'width'},
     }
@@ -233,13 +244,10 @@ def export_to_onnx(
 
     logger.info("ONNX exported to: %s", onnx_path)
 
-    # Verification with onnxruntime — use reduced spatial size to avoid OOM
-    # The ONNX model has dynamic_axes for height/width, so it accepts
-    # different spatial sizes than the export-time dummy inputs.
-    # Using 1×1×8×8 latent keeps the attention matrix at ~262 KB per layer
-    # instead of ~19 GB for the original 17×32×32 export shape.
-    latent_verify = torch.randn(1, 128, 1, 8, 8, device='cpu', dtype=torch.float32)
-    text_emb_verify = torch.randn(1, 300, 896, device='cpu', dtype=torch.float32)
+    # Validate using the same latent/text ranks and dimensions as the exported graph.
+    # This is a conversion-time test on a workstation, not an Android runtime test.
+    latent_verify = torch.randn(1, 128, 3, 23, 40, device='cpu', dtype=torch.float32)
+    text_emb_verify = torch.randn(1, 1, 300, 896, device='cpu', dtype=torch.float32)
     timestep_verify = torch.tensor([500], dtype=torch.long, device='cpu')
 
     model_input_names = [i.name for i in onnx.load(onnx_path).graph.input]
