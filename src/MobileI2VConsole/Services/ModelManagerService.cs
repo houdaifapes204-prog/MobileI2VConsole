@@ -197,7 +197,46 @@ public class ModelManagerService : IModelManager, IDisposable
         }
         _sessions[modelName] = session;
         _status[modelName] = _status[modelName] with { IsLoaded = true };
+        await SaveModelGraphAuditAsync(modelName, session);
         return true;
+    }
+
+    // Persist the exact ONNX graph contract observed on the device. This is
+    // diagnostic-only: failures must never prevent model loading or generation.
+    private async Task SaveModelGraphAuditAsync(string modelName, InferenceSession session)
+    {
+        try
+        {
+            var report = new
+            {
+                Model = modelName,
+                InspectedAtUtc = DateTimeOffset.UtcNow,
+                RuntimeVersion = typeof(InferenceSession).Assembly.GetName().Version?.ToString(),
+                Inputs = session.InputMetadata.Select(item => new
+                {
+                    Name = item.Key,
+                    ElementType = item.Value.ElementDataType.ToString(),
+                    Shape = item.Value.Dimensions
+                }).ToArray(),
+                Outputs = session.OutputMetadata.Select(item => new
+                {
+                    Name = item.Key,
+                    ElementType = item.Value.ElementDataType.ToString(),
+                    Shape = item.Value.Dimensions
+                }).ToArray()
+            };
+
+            var outputDirectory = _fileService.GetOutputDirectory();
+            Directory.CreateDirectory(outputDirectory);
+            var safeName = Path.GetFileNameWithoutExtension(modelName);
+            var auditPath = Path.Combine(outputDirectory, $"onnx-audit-{safeName}.json");
+            var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+            await File.WriteAllTextAsync(auditPath, json, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Could not save ONNX graph audit for {modelName}: {ex.Message}");
+        }
     }
 
     private static SessionOptions CreateMobileSessionOptions()
