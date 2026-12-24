@@ -77,55 +77,52 @@ public class InferenceOrchestrator : IInferenceOrchestrator
             ReportProgress(progress, "Loading models", ProgressLoadingModels, 0, 0);
             ct.ThrowIfCancellationRequested();
 
-            var modelsToLoad = new[] { "vae_encoder.onnx", "mobilei2v_unet.onnx", "turbo_vaed.onnx" };
-            foreach (var model in modelsToLoad)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                if (_modelManager.IsModelLoaded(model))
-                    continue;
-
-                var loaded = await _modelManager.LoadModelAsync(model, ct);
-                if (!loaded)
-                    throw new InvalidOperationException($"Failed to load model: {model}");
-            }
-
-            // ═══════════════════════════════════════════════════════════════
-            // Step 1 — Load image, preprocess, run VAE encoder
-            // ═══════════════════════════════════════════════════════════════
+            // Load and unload one network at a time. Keeping the encoder,
+            // denoiser and decoder resident together can exceed RAM on 6 GB phones.
             ReportProgress(progress, "Encoding image", ProgressEncodingImage, 0, 0);
             ct.ThrowIfCancellationRequested();
 
-            var inputTensor = LoadAndPreprocessImage(request.ImagePath);
-            var firstFrameLatent = await RunVaeEncoderAsync(inputTensor, ct);
+            await EnsureModelLoadedAsync("vae_encoder.onnx", ct);
+            float[] firstFrameLatent;
+            try
+            {
+                var inputTensor = LoadAndPreprocessImage(request.ImagePath);
+                firstFrameLatent = await RunVaeEncoderAsync(inputTensor, ct);
+            }
+            finally
+            {
+                await _modelManager.UnloadModelAsync("vae_encoder.onnx");
+            }
 
-            // ═══════════════════════════════════════════════════════════════
-            // Steps 2 & 3 — MobileI2V distilled FlowEuler denoising
-            // ═══════════════════════════════════════════════════════════════
-            var denoisedLatents = await RunUnetDenoisingAsync(
-                firstFrameLatent, progress, ct);
+            ReportProgress(progress, "Generating motion", ProgressDiffusionStart, 0, 0);
+            ct.ThrowIfCancellationRequested();
 
-            // ═══════════════════════════════════════════════════════════════
-            // Step 5 — Turbo-VAED decode (all 17 frames in a single call)
-            // ═══════════════════════════════════════════════════════════════
+            await EnsureModelLoadedAsync("mobilei2v_unet.onnx", ct);
+            float[] denoisedLatents;
+            try
+            {
+                denoisedLatents = await RunUnetDenoisingAsync(firstFrameLatent, progress, ct);
+            }
+            finally
+            {
+                await _modelManager.UnloadModelAsync("mobilei2v_unet.onnx");
+            }
+
             ReportProgress(progress, "Decoding video", ProgressDecodingStart, 0, OutputFrames);
             ct.ThrowIfCancellationRequested();
 
-            var frames = await RunTurboVaedDecodeAsync(denoisedLatents, progress, ct);
-            ReportProgress(progress, "Decoding video", ProgressDecodingEnd, OutputFrames, OutputFrames);
-
-            // ═══════════════════════════════════════════════════════════════
-            // Step 6 — Post-process: float32 RGB → byte RGBA
-            // ═══════════════════════════════════════════════════════════════
-            ReportProgress(progress, "Saving output", ProgressSavingStart, OutputFrames, OutputFrames);
-
-            for (int i = 0; i < frames.Length; i++)
+            await EnsureModelLoadedAsync("turbo_vaed.onnx", ct);
+            try
             {
-                result[i] = ConvertFloatsToRgba(frames[i], request.Width, request.Height);
+                result = await RunTurboVaedDecodeAsync(denoisedLatents, progress, ct);
+            }
+            finally
+            {
+                await _modelManager.UnloadModelAsync("turbo_vaed.onnx");
             }
 
+            ReportProgress(progress, "Saving output", ProgressSavingStart, OutputFrames, OutputFrames);
             ReportProgress(progress, "Complete", ProgressComplete, OutputFrames, OutputFrames);
-
             return result;
         }
         catch (OnnxRuntimeException ex)
@@ -324,7 +321,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     /// Input: [1, 128, 3, 23, 40] → Output: [1, 3, 17, 736, 1280].
     /// </summary>
     /// <returns>Array of 17 float arrays, each [3, 720, 1280] in CHW layout.</returns>
-    private async Task<float[][]> RunTurboVaedDecodeAsync(
+    private async Task<byte[][]> RunTurboVaedDecodeAsync(
         float[] latentFrames,
         IProgress<GenerationProgress>? progress, CancellationToken ct)
     {
@@ -340,25 +337,81 @@ public class InferenceOrchestrator : IInferenceOrchestrator
                     new[] { 1, UnetLatentChannels, LatentFrames, LatentH, LatentW })
             };
             using var results = session.Run(inputs, new[] { "frames" });
-            var output = ReadFloat16Output(results[0]);
-            int plane = VaeOutputW * VaeOutputH;
-            int expected = 3 * OutputFrames * plane;
-            if (output.Length != expected)
-                throw new InvalidDataException($"Decoder returned {output.Length} values; expected {expected}.");
-
-            var frames = new float[OutputFrames][];
+            var frames = ConvertDecoderOutputToRgba(results[0]);
             for (int frame = 0; frame < OutputFrames; frame++)
             {
-                frames[frame] = new float[3 * plane];
-                for (int channel = 0; channel < 3; channel++)
-                    Array.Copy(output, (channel * OutputFrames + frame) * plane,
-                        frames[frame], channel * plane, plane);
+                ct.ThrowIfCancellationRequested();
                 ReportProgress(progress, "Decoding video",
                     ProgressDecodingStart + (frame + 1) / (double)OutputFrames *
                     (ProgressDecodingEnd - ProgressDecodingStart), frame + 1, OutputFrames);
             }
             return frames;
         }, ct);
+    }
+
+    private async Task EnsureModelLoadedAsync(string modelName, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_modelManager.IsModelLoaded(modelName))
+            return;
+        if (!await _modelManager.LoadModelAsync(modelName, ct))
+            throw new InvalidOperationException($"Failed to load model: {modelName}");
+    }
+
+    /// <summary>
+    /// Converts the decoder tensor directly to RGBA. This avoids creating an
+    /// additional 192 MB float32 copy plus 17 intermediate float-frame arrays
+    /// when the model already returns FP16.
+    /// </summary>
+    private static byte[][] ConvertDecoderOutputToRgba(NamedOnnxValue value)
+    {
+        try
+        {
+            var tensor = value.AsTensor<Half>();
+            return ConvertDecoderTensorToRgba(tensor);
+        }
+        catch (InvalidCastException)
+        {
+            var tensor = value.AsTensor<float>();
+            return ConvertDecoderTensorToRgba(tensor);
+        }
+    }
+
+    private static byte[][] ConvertDecoderTensorToRgba<T>(Tensor<T> tensor) where T : struct
+    {
+        int plane = VaeOutputW * VaeOutputH;
+        int expected = 3 * OutputFrames * plane;
+        if (tensor.Length != expected)
+            throw new InvalidDataException($"Decoder returned {tensor.Length} values; expected {expected}.");
+
+        var frames = new byte[OutputFrames][];
+        int outputPixels = VaeInputWidth * VaeInputHeight;
+        for (int frame = 0; frame < OutputFrames; frame++)
+        {
+            var rgba = new byte[outputPixels * 4];
+            int frameOffset = frame * plane;
+            int outIndex = 0;
+            for (int y = 0; y < VaeInputHeight; y++)
+            {
+                int rowOffset = frameOffset + y * VaeOutputW;
+                for (int x = 0; x < VaeInputWidth; x++)
+                {
+                    int pixel = rowOffset + x;
+                    rgba[outIndex++] = ToByte(tensor.GetValue(pixel));
+                    rgba[outIndex++] = ToByte(tensor.GetValue(OutputFrames * plane + pixel));
+                    rgba[outIndex++] = ToByte(tensor.GetValue(2 * OutputFrames * plane + pixel));
+                    rgba[outIndex++] = 255;
+                }
+            }
+            frames[frame] = rgba;
+        }
+        return frames;
+    }
+
+    private static byte ToByte<T>(T value) where T : struct
+    {
+        float sample = Convert.ToSingle(value);
+        return (byte)Math.Clamp((sample + 1f) * 127.5f, 0f, 255f);
     }
 
     // ──────────────────────────────────────────────────────────────────────
