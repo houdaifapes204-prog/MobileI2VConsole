@@ -23,9 +23,8 @@ public class ModelManagerService : IModelManager, IDisposable
     private static readonly ModelInfo[] Models = new[]
     {
         new ModelInfo("vae_encoder.onnx", "https://huggingface.co/hustvl/MobileI2V/resolve/main/vae_encoder.onnx", 1),
-        new ModelInfo("qwen2_encoder.onnx", "https://huggingface.co/hustvl/MobileI2V/resolve/main/qwen2_encoder.onnx", 2),
-        new ModelInfo("mobilei2v_unet.onnx", "https://huggingface.co/hustvl/MobileI2V/resolve/main/mobilei2v_unet.onnx", 3),
-        new ModelInfo("turbo_vaed.onnx", "https://huggingface.co/hustvl/Turbo-VAED/resolve/main/turbo_vaed.onnx", 4),
+        new ModelInfo("mobilei2v_unet.onnx", "https://huggingface.co/hustvl/MobileI2V/resolve/main/mobilei2v_unet.onnx", 2),
+        new ModelInfo("turbo_vaed.onnx", "https://huggingface.co/hustvl/Turbo-VAED/resolve/main/turbo_vaed.onnx", 3),
     };
 
     private record ModelInfo(string Name, string Url, int Order);
