@@ -43,7 +43,7 @@ public class ModelManagerService : IModelManager, IDisposable
             {
                 ModelName = model.Name,
                 DownloadProgress = 0,
-                IsDownloaded = true,
+                IsDownloaded = false,
                 IsLoaded = false
             };
         }
@@ -204,23 +204,18 @@ public class ModelManagerService : IModelManager, IDisposable
 
     public async Task<string> GetModelPathAsync(string modelName)
     {
-        var cachePath = Path.Combine(FileSystem.CacheDirectory, modelName);
-
-        if (!File.Exists(cachePath))
-        {
-            using var asset = await FileSystem.OpenAppPackageFileAsync(modelName);
-            using var file = File.Create(cachePath);
-            await asset.CopyToAsync(file);
-        }
-
-        return cachePath;
-        //Path.Combine(_fileService.GetModelsDirectory(), modelName);
+        // Downloads are stored in IFileService's models directory. Always load
+        // from that same location instead of a separate cache/package path.
+        await _fileService.InitializeAsync();
+        var modelsDir = _fileService.GetModelsDirectory();
+        Directory.CreateDirectory(modelsDir);
+        return Path.Combine(modelsDir, modelName);
     }
 
     // Synchronous wrapper used in unit tests / legacy callers
     public string GetModelPath(string modelName)
     {
-        return Path.Combine(FileSystem.CacheDirectory, modelName);
+        return Path.Combine(_fileService.GetModelsDirectory(), modelName);
     }
 
     public IReadOnlyList<ModelStatus> GetAllStatus() =>
