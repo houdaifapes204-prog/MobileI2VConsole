@@ -14,8 +14,7 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder
             .UseMauiApp<App>()
-            .UseMauiCommunityToolkit()
-            .UseMauiCommunityToolkitMediaElement(false);
+            .UseMauiCommunityToolkit();
 
         // Services
         builder.Services.AddSingleton<IFileService, FileService>();
