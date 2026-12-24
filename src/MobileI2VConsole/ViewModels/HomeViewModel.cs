@@ -108,7 +108,8 @@ public partial class HomeViewModel : ObservableObject
             });
 
             var success = await _modelManager.DownloadModelsAsync(progress, CancellationToken.None);
-            IsModelDownloaded = success && _modelManager.GetAllStatus().All(s => s.IsDownloaded);
+            var statuses = _modelManager.GetAllStatus();
+            IsModelDownloaded = success && statuses.Count > 0 && statuses.All(s => s.IsDownloaded);
             DownloadStatusText = IsModelDownloaded
                 ? "اكتمل تحميل ملفات النموذج"
                 : "لم تكتمل ملفات النموذج؛ أعد المحاولة";
@@ -155,11 +156,15 @@ public partial class HomeViewModel : ObservableObject
         });
     }
 
+    [RelayCommand]
+    private Task CheckModelStatusAsync() => CheckAndExtractModelsAsync();
+
     private Task CheckAndExtractModelsAsync()
     {
         // Only inspect local files on startup. Large model downloads require
         // an explicit tap on the download button.
-        IsModelDownloaded = _modelManager.GetAllStatus().All(s => s.IsDownloaded);
+        var statuses = _modelManager.GetAllStatus();
+        IsModelDownloaded = statuses.Count > 0 && statuses.All(s => s.IsDownloaded);
         DownloadStatusText = IsModelDownloaded
             ? "ملفات النموذج جاهزة"
             : "حمّل ملفات النموذج للبدء";
