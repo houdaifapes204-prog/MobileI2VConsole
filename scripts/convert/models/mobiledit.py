@@ -1250,7 +1250,18 @@ class Mobiledit(nn.Module):
         # Timestep and flow score conditioning
         num_patches = T * S
         timestep = timestep.unsqueeze(1).repeat(1, num_patches)
-        cond_mask = cond_mask.unsqueeze(1).repeat(1, num_patches)
+        # Accept either one scalar mask per sample or one mask per latent token.
+        # MobileI2V conditions only the first latent frame; the remaining tokens
+        # must retain their diffusion timestep.
+        if cond_mask.ndim == 1:
+            cond_mask = cond_mask.unsqueeze(1).expand(-1, num_patches)
+        elif cond_mask.ndim == 2 and cond_mask.shape[1] == num_patches:
+            pass
+        else:
+            raise ValueError(
+                f"cond_mask must have shape [B] or [B, {num_patches}], "
+                f"got {tuple(cond_mask.shape)}"
+            )
         timestep = torch.min(timestep, (1.0 - cond_mask) * 1000)
         timestep = timestep / 1000.0
         t = self.t_embedder(timestep.to(x.dtype))  # (B, N, D)
@@ -1391,41 +1402,25 @@ def mobiledit_300m_P1_D16(**kwargs):
 # ============================================================
 
 class MobileditONNXWrapper(nn.Module):
-    """ONNX-friendly wrapper around Mobiledit.
+    """ONNX wrapper exposing the actual MobileI2V conditioning contract.
 
-    Exposes a clean forward(latent, text_emb, timestep) interface.
-    guide_image and flow_score are injected as constants.
-
-    NOTE: text_emb is passed to the model's transformer blocks but
-    neither SanaBlock_cross nor SanaBlock_vanila use the y argument
-    in their forward — they only do self-attention + MLP.
-    As a result, the JIT tracer prunes text_emb from the exported
-    ONNX graph (only latent and timestep remain as inputs).
+    The model's current hybrid blocks do not consume caption embeddings, so
+    text is intentionally not presented as a supported conditioning input.
+    The first-frame mask and flow score remain explicit runtime inputs.
     """
 
     def __init__(self, model):
         super().__init__()
         self.model = model
 
-    def forward(self, latent, text_emb, timestep):
-        """
-        Args:
-            latent: (B, C, T, H, W) latent video tensor
-            text_emb: (B, 1, L, C) text embeddings — UNUSED by blocks,
-                pruned from ONNX graph by JIT tracer.
-            timestep: (B,) or (B, 1) diffusion timestep
-        Returns:
-            (B, C_out, T, H, W) predicted denoised latent
-        """
-        B = latent.shape[0]
-
-        # guide_image: use first frame of latent
+    def forward(self, latent, timestep, cond_mask, flow_score):
+        batch = latent.shape[0]
         guide_image = latent[:, :, :1, :, :]
-
-        # cond_mask: always 1.0 (fully conditioned)
-        cond_mask = torch.ones(B, device=latent.device, dtype=latent.dtype)
-
-        # flow_score: default 2.0
-        flow_score = torch.full((B,), 2.0, device=latent.device, dtype=latent.dtype)
-
-        return self.model(latent, timestep, guide_image, text_emb, cond_mask, flow_score)
+        # Kept only to satisfy the model's legacy forward signature. Its
+        # hybrid self-attention blocks do not use caption features.
+        empty_caption = torch.zeros(
+            batch, 1, 300, 896, device=latent.device, dtype=latent.dtype
+        )
+        return self.model(
+            latent, timestep, guide_image, empty_caption, cond_mask, flow_score
+        )
