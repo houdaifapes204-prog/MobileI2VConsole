@@ -40,6 +40,7 @@ public static class MauiProgram
         builder.Services.AddTransient<ResultViewModel>();
 
         // Pages
+        builder.Services.AddSingleton<AppShell>();
         builder.Services.AddTransient<Views.HomePage>();
         builder.Services.AddTransient<Views.GenerationPage>();
         builder.Services.AddTransient<Views.ResultPage>();
