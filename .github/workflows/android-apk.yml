@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build-android:
     name: Build installable Android APK
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
@@ -33,8 +33,8 @@ jobs:
           cache: true
           cache-dependency-path: src/MobileI2VConsole/MobileI2VConsole.csproj
 
-      - name: Restore required Android workloads
-        run: dotnet workload restore src/MobileI2VConsole/MobileI2VConsole.csproj
+      - name: Install Android workload
+        run: dotnet workload install maui-android --skip-manifest-update
 
       - name: Restore dependencies
         run: dotnet restore src/MobileI2VConsole/MobileI2VConsole.csproj
