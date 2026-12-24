@@ -20,6 +20,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<IFileService, FileService>();
         builder.Services.AddSingleton<IModelManager, ModelManagerService>();
         builder.Services.AddSingleton<IMediaPickerService, MediaPickerService>();
+        builder.Services.AddSingleton<PromptDirector>();
         builder.Services.AddTransient<IInferenceOrchestrator, InferenceOrchestrator>();
 
 #if ANDROID
