@@ -48,8 +48,10 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         IProgress<GenerationProgress>? progress = null,
         CancellationToken ct = default)
     {
-        if (request.Width != 1280 || request.Height != 720 || request.FrameCount != OutputFrames)
-            throw new NotSupportedException("This model currently outputs 17 frames at 1280×720 (about 1 second at 17 FPS).");
+        if (request.Width != 1280 || request.Height != 720 ||
+            request.FrameCount != OutputFrames || request.Fps != 17 || request.DiffusionSteps != 2)
+            throw new NotSupportedException(
+                "The current checkpoint supports only 1280×720, 17 frames, 17 FPS, and 2 denoising steps (about 1 second).");
 
         if (!string.IsNullOrWhiteSpace(request.Prompt))
             Console.Error.WriteLine("MobileI2V hybrid checkpoint does not currently use text prompts; generation is image-conditioned.");
@@ -153,11 +155,26 @@ public class InferenceOrchestrator : IInferenceOrchestrator
         if (bitmap == null)
             throw new InvalidDataException("Failed to decode input image.");
 
-        using var resized = bitmap.Resize(
-            new SKImageInfo(VaeInputWidth, VaeInputHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul),
-            new SKSamplingOptions(SKFilterMode.Linear));
-        if (resized == null)
-            throw new InvalidOperationException("Failed to resize image for MobileI2V.");
+        using var resized = new SKBitmap(
+            new SKImageInfo(VaeInputWidth, VaeInputHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        using (var canvas = new SKCanvas(resized))
+        {
+            // Fill the target aspect ratio without distorting the source image:
+            // scale to cover, then centre-crop the overflow.
+            canvas.Clear(SKColors.Black);
+            float scale = Math.Max(
+                VaeInputWidth / (float)bitmap.Width,
+                VaeInputHeight / (float)bitmap.Height);
+            float drawWidth = bitmap.Width * scale;
+            float drawHeight = bitmap.Height * scale;
+            var destination = new SKRect(
+                (VaeInputWidth - drawWidth) / 2f,
+                (VaeInputHeight - drawHeight) / 2f,
+                (VaeInputWidth + drawWidth) / 2f,
+                (VaeInputHeight + drawHeight) / 2f);
+            canvas.DrawBitmap(bitmap, destination, new SKSamplingOptions(SKFilterMode.Linear));
+            canvas.Flush();
+        }
 
         int plane = VaeInputWidth * VaeInputHeight;
         var result = new float[3 * plane];
@@ -183,7 +200,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     // ──────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Runs the VAE encoder ONNX model: [1, 3, 512, 512] → [1, 4, 64, 64].
+    /// Runs the LTX VAE encoder ONNX model: [1, 3, 720, 1280] → [1, 128, 23, 40].
     /// </summary>
     private async Task<float[]> RunVaeEncoderAsync(float[] preprocessedImage, CancellationToken ct)
     {
@@ -209,13 +226,13 @@ public class InferenceOrchestrator : IInferenceOrchestrator
     // checkpoint: its transformer blocks do not consume caption embeddings.
 
     // ──────────────────────────────────────────────────────────────────────
-    //  UNet 2-Step Denoising — latent + text → denoised 17-frame latent
+    //  UNet 2-Step Denoising — image-conditioned latent → 17-frame latent
     // ──────────────────────────────────────────────────────────────────────
 
     /// <summary>
     /// Runs the MobileI2V UNet for the specified number of diffusion steps.
     /// Each step predicts noise residuals and denoises the latent.
-    /// After denoising, expands the single latent into 17-frame output.
+    /// Produces the model's native three-latent-frame input for 17 decoded frames.
     /// </summary>
     private async Task<float[]> RunUnetDenoisingAsync(
         float[] firstFrameLatent,
@@ -293,7 +310,7 @@ public class InferenceOrchestrator : IInferenceOrchestrator
 
     /// <summary>
     /// Decodes all 17 frame latents through the Turbo-VAED decoder in a single call.
-    /// Input: [1, 128, 17, 64, 64] → Output: [1, 3, 17, 720, 1280].
+    /// Input: [1, 128, 3, 23, 40] → Output: [1, 3, 17, 736, 1280].
     /// </summary>
     /// <returns>Array of 17 float arrays, each [3, 720, 1280] in CHW layout.</returns>
     private async Task<float[][]> RunTurboVaedDecodeAsync(
