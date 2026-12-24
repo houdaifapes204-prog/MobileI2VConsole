@@ -63,7 +63,8 @@ public class AndroidVideoEncoder : IVideoEncoder
         mediaCodec.Start();
 
         var outputFile = new Java.IO.File(outputPath);
-        var pfd = ParcelFileDescriptor.Open(outputFile, ParcelFileMode.ReadWrite);
+        using var pfd = ParcelFileDescriptor.Open(
+            outputFile, ParcelFileMode.Create | ParcelFileMode.Truncate | ParcelFileMode.ReadWrite);
         using var mediaMuxer = new MediaMuxer(pfd.FileDescriptor, 0); // 0 = OutputFormat.Mpeg4
 
         var trackIndex = -1;
