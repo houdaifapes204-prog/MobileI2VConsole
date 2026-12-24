@@ -70,8 +70,6 @@ def create_model(device: torch.device, torch_dtype: torch.dtype) -> torch.nn.Mod
         attn_type="linear",
         ffn_type="glumbconv",
         qk_norm=True,
-        caption_channels=896,
-        model_max_length=300,
         y_norm=True,
         y_norm_scale_factor=0.01,
         use_pe=False,
