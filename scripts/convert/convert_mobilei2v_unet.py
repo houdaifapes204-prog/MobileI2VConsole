@@ -220,7 +220,7 @@ def export_to_onnx(
         v = v.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
         if T is None:
             T = 3
-        pos_thw = self._compute_rope_positions(q, T)
+        pos_thw = self._compute_rope_positions(q, T, HW)
         q = self.rope(q, pos_thw)
         k = self.rope(k, pos_thw)
         # Memory-efficient path — no O(N²) materialization
