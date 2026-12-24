@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/model-storage-and-cleanup
+      - feature/5-second-video
   pull_request:
     branches:
       - main
