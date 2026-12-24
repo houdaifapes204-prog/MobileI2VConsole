@@ -158,14 +158,26 @@ public class ModelManagerService : IModelManager, IDisposable
 
         if (_ortEnv == null || _ortEnv.IsInvalid)
             _ortEnv = OrtEnv.Instance();
-        var opts = new SessionOptions();
 
-        // Try to enable NNAPI for hardware acceleration
-        try { opts.AppendExecutionProvider_Nnapi(/* nnapiFlags */ 0); } catch { /* fall back to CPU */ }
+        InferenceSession? session = null;
 
-        var session = new InferenceSession(modelPath, opts);
+        // The Condor-class target is memory constrained. Prefer a small,
+        // sequential CPU session as the reliable baseline. Try NNAPI first,
+        // but fall back to CPU if the device driver/provider cannot load the graph.
+        try
+        {
+            using var nnapiOptions = CreateMobileSessionOptions(enableNnapi: true);
+            session = new InferenceSession(modelPath, nnapiOptions);
+            Console.WriteLine($"Loaded {modelName} with NNAPI.");
+        }
+        catch (Exception nnapiError)
+        {
+            Console.WriteLine($"NNAPI unavailable for {modelName}; using CPU: {nnapiError.Message}");
+            using var cpuOptions = CreateMobileSessionOptions(enableNnapi: false);
+            session = new InferenceSession(modelPath, cpuOptions);
+        }
 
-        // Force early validation to detect corrupt model files
+        // Force early validation to detect corrupt model files.
         try { _ = session.InputMetadata; }
         catch (OnnxRuntimeException ex)
         {
@@ -180,6 +192,29 @@ public class ModelManagerService : IModelManager, IDisposable
 
         _status[modelName] = _status[modelName] with { IsLoaded = true };
         return true;
+    }
+
+    private static SessionOptions CreateMobileSessionOptions(bool enableNnapi)
+    {
+        var options = new SessionOptions
+        {
+            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            IntraOpNumThreads = 2,
+            InterOpNumThreads = 1,
+            EnableCpuMemArena = true,
+            EnableMemoryPattern = true
+        };
+
+        // Avoid busy-spinning on low-power mobile CPUs. This trades a small
+        // amount of peak throughput for lower idle CPU use and heat.
+        options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+        options.AddConfigEntry("session.inter_op.allow_spinning", "0");
+
+        if (enableNnapi)
+            options.AppendExecutionProvider_Nnapi(0);
+
+        return options;
     }
 
     public Task UnloadModelAsync(string modelName)
